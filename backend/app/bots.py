@@ -41,7 +41,7 @@ def build_bot(level: str, seed: int):
             seed=seed,
             top_k=_env_int("BRANDI_VERY_HARD_TOP_K", 4),
             rollouts_per_action=_env_int("BRANDI_VERY_HARD_ROLLOUTS", 5),
-            rollout_policy=os.environ.get("BRANDI_VERY_HARD_ROLLOUT_POLICY", "advanced_heuristic"),
+            rollout_policy=os.environ.get("BRANDI_VERY_HARD_ROLLOUT_POLICY", "monte_carlo_imitation"),
             rollout_workers=_env_int("BRANDI_VERY_HARD_WORKERS", 2),
         )
     if normalized == "Cheater":

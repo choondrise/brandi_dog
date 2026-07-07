@@ -49,7 +49,12 @@ pnpm-debug.log*
 frontend/public/cards/archive/
 
 # Local generated data and experiment artifacts
-/data/
+/data/*
+!/data/datasets/
+/data/datasets/*
+!/data/datasets/monte_carlo_imitation/
+/data/datasets/monte_carlo_imitation/*
+!/data/datasets/monte_carlo_imitation/monte_carlo_model_learning_v2.pt
 backend/data/
 /runs/
 /stats
@@ -61,6 +66,7 @@ brandi_dog/simulations/data/
 *.ckpt
 *.onnx
 !brandi_dog/agents/reinforcement_learning/checkpoints/.gitkeep
+!data/datasets/monte_carlo_imitation/monte_carlo_model_learning_v2.pt
 
 # Temporary files
 *.tmp

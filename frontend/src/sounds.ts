@@ -1,4 +1,4 @@
-export type SoundName = "cardDeal" | "pawnMove" | "diceRoll" | "playCard" | "skipTurn" | "selectionTick" | "turnWhoosh";
+export type SoundName = "cardDeal" | "pawnMove" | "diceRoll" | "playCard" | "skipTurn" | "selectionTick" | "turnWhoosh" | "gameWin" | "gameLose";
 
 const SOUND_STORAGE_KEY = "brandi.soundEnabled";
 const soundFiles: Record<SoundName, string> = {
@@ -9,6 +9,8 @@ const soundFiles: Record<SoundName, string> = {
   skipTurn: "/sounds/skip_turn.mp3",
   selectionTick: "/sounds/tick.mp3",
   turnWhoosh: "/sounds/whoosh.mp3",
+  gameWin: "/sounds/game_win.mp3",
+  gameLose: "/sounds/game_lose.mp3",
 };
 
 const audioCache = new Map<SoundName, HTMLAudioElement>();

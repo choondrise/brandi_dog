@@ -734,7 +734,9 @@ async function maybeStartEndGameFlow(payload: AppPayload) {
   if (!viewerTeam) return;
   handledEndGameId = payload.session.game_id;
   endGameFlowInProgress = true;
-  endGameOverlay = { gameId: payload.session.game_id, outcome: viewerTeam === payload.game.winner ? "win" : "lose", phase: "splash" };
+  const outcome = viewerTeam === payload.game.winner ? "win" : "lose";
+  endGameOverlay = { gameId: payload.session.game_id, outcome, phase: "splash" };
+  playSound(outcome === "win" ? "gameWin" : "gameLose");
   render();
   await delay(1600);
   if (endGameOverlay?.gameId === payload.session.game_id && endGameOverlay.phase === "splash") {
@@ -742,6 +744,18 @@ async function maybeStartEndGameFlow(payload: AppPayload) {
     render();
   }
   endGameFlowInProgress = false;
+}
+
+function boardThinkingLabel(game: GamePayload) {
+  if (currentReplayEvent || replayInProgress || actionInFlight || activeOverlay || endGameOverlay) return "";
+  const active = game.activePlayer;
+  if (!active || active === state?.viewerSeat) return "";
+  return t("game.thinking", { player: displaySeatName(active) });
+}
+
+function mutedBaseSeats(game: GamePayload): Seat[] {
+  if (game.phase !== "PLAY_LOOP") return [];
+  return seats.filter((seat) => game.hands[seat].count === 0);
 }
 
 function renderTurnNotice(game: GamePayload) {
@@ -973,6 +987,8 @@ function renderGame() {
   const replayEndpointAnimations = replayEndpointEventId && currentReplayEvent ? replayAnimationsForEvent(currentReplayEvent) : [];
   const replayEndpointDuration = replayEndpointEventId && currentReplayEvent ? replayMoveAnimationDelay(currentReplayEvent) : null;
   const replaySettleDuration = replaySettleEventId && currentReplayEvent ? replaySettleDelay(currentReplayEvent) : null;
+  const mutedBaseOwners = mutedBaseSeats(game);
+  const thinkingLabel = boardThinkingLabel(game);
   const canPlay = Boolean(finalAction || playableNoCardAction || customSevenReady);
   playTurnWhooshIfNeeded(game);
   app.innerHTML = `
@@ -992,7 +1008,7 @@ function renderGame() {
       <section class="table-area">
         ${renderReplayBanner()}
         ${renderTurnNotice(game)}
-        ${renderBoard(displayedPawns, boardActivePlayer, boardSeatLabels(), boardSelectedPawnIds(game), replayInProgress ? [] : selectablePawnIds, currentReplayEvent?.affectedPawns || [], preview.positions, preview.capturePawnIds, slowMotion, replayEndpointAnimations, replayEndpointDuration, previewMode, replaySettleDuration, replayPathTiming)}
+        ${renderBoard(displayedPawns, boardActivePlayer, boardSeatLabels(), boardSelectedPawnIds(game), replayInProgress ? [] : selectablePawnIds, currentReplayEvent?.affectedPawns || [], preview.positions, preview.capturePawnIds, slowMotion, replayEndpointAnimations, replayEndpointDuration, previewMode, replaySettleDuration, replayPathTiming, mutedBaseOwners, thinkingLabel)}
       </section>
       <section class="hand-tray">
         <div class="hand-header">
@@ -1334,7 +1350,7 @@ function customSevenPreviewPayload(game: GamePayload) {
   if (!isCustomSevenMode(game) || selectedCardId === null || !token) return null;
   const moves = selectedSevenMoves
     .filter((move): move is { pawnId: string; steps: number; preferSafeEntry: boolean } => move.steps !== null)
-    .map((move) => ({ pawn_id: move.pawnId, steps: move.steps, prefer_safe_entry: move.preferSafeEntry }));
+    .map((move, index) => ({ pawn_id: move.pawnId, steps: move.steps, prefer_safe_entry: resolvedSevenRoutePreference(game, index, move.preferSafeEntry) }));
   if (!moves.length) return null;
   const representedRank = variantFilteredActions(game).find((action) => action.type === "PlaySevenSplitAction")?.representedRank || "7";
   return { cardId: selectedCardId, representedRank, moves };
@@ -1402,6 +1418,14 @@ function sevenRoutePreview(game: GamePayload, index: number, preferSafeEntry: bo
   if (cached) return cached;
   scheduleSevenRoutePreview(key, gameId, token, payload);
   return null;
+}
+
+function resolvedSevenRoutePreference(game: GamePayload, index: number, selectedPreferSafeEntry: boolean) {
+  const safePreview = sevenRoutePreview(game, index, true);
+  const trackPreview = sevenRoutePreview(game, index, false);
+  if (safePreview?.valid && !trackPreview?.valid) return true;
+  if (trackPreview?.valid && !safePreview?.valid) return false;
+  return selectedPreferSafeEntry;
 }
 
 function routeChoiceAvailable(safePreview: PathPreview | null, trackPreview: PathPreview | null) {
@@ -1552,6 +1576,11 @@ function renderSevenRouteControls(game: GamePayload, move: SevenDraftMove, index
   if (move.steps === null) return "";
   const safePreview = sevenRoutePreview(game, index, true);
   const trackPreview = sevenRoutePreview(game, index, false);
+  const resolvedPreference = resolvedSevenRoutePreference(game, index, move.preferSafeEntry);
+  if (resolvedPreference !== move.preferSafeEntry) {
+    selectedSevenMoves = selectedSevenMoves.map((item, moveIndex) => (moveIndex === index ? { ...item, preferSafeEntry: resolvedPreference } : item));
+    window.setTimeout(render, 0);
+  }
   if (!routeChoiceAvailable(safePreview, trackPreview)) return "";
   return `
     <div class="seven-route-options">

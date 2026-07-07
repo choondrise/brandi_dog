@@ -175,6 +175,8 @@ export function renderBoard(
   previewMode: "steady" | "sequence" = "steady",
   replaySettleDurationMs: number | null = null,
   replayPathTiming: { stepDelayMs: number; stepDurationMs: number } | null = null,
+  mutedBaseOwners: Seat[] = [],
+  thinkingLabel = "",
 ) {
   const previewKeys = new Set(previewPositions.map((position) => previewPositionKey(position)));
   const previewOrder = new Map(previewPositions.map((position, index) => [previewPositionKey(position), index]));
@@ -217,6 +219,7 @@ export function renderBoard(
   const replayed = new Set(replayPawnIds);
   const previewCaptured = new Set(previewCapturePawnIds);
   const endpointAnimated = new Set(replayAnimations.map((item) => item.id));
+  const mutedBases = new Set(mutedBaseOwners);
   const pawnHtml = pawns
     .map((pawn) => {
       const point = pawnPoint(pawn);
@@ -226,7 +229,8 @@ export function renderBoard(
       const replayClass = replayed.has(pawn.id) ? " replayed" : "";
       const previewCapturedClass = previewCaptured.has(pawn.id) ? " preview-capture" : "";
       const endpointClass = endpointAnimated.has(pawn.id) ? " endpoint-hidden" : "";
-      return `<button type="button" class="pawn${active}${selectedClass}${selectableClass}${replayClass}${previewCapturedClass}${endpointClass}" data-pawn-id="${pawn.id}" style="left:${point.x}%;top:${point.y}%;--pawn-color:${pawn.color}">${pawn.number + 1}</button>`;
+      const mutedBaseClass = mutedBases.has(pawn.owner) && pawn.position.kind === "BASE" ? " muted-base" : "";
+      return `<button type="button" class="pawn${active}${selectedClass}${selectableClass}${replayClass}${previewCapturedClass}${endpointClass}${mutedBaseClass}" data-pawn-id="${pawn.id}" style="left:${point.x}%;top:${point.y}%;--pawn-color:${pawn.color}">${pawn.number + 1}</button>`;
     })
     .join("");
 
@@ -245,6 +249,9 @@ export function renderBoard(
     .join("");
 
   const labelFor = (seat: Seat) => escapeHtml(seatLabels[seat] || seat);
+  const centerContent = thinkingLabel
+    ? `<div class="board-thinking" aria-live="polite"><span class="board-thinking-spinner" aria-hidden="true"><span></span></span><strong>${escapeHtml(thinkingLabel)}</strong></div>`
+    : "Brandi<br/>Dog";
 
   const animationVars = [
     replayAnimationDurationMs === null ? "" : `--replay-endpoint-duration:${replayAnimationDurationMs}ms`,
@@ -259,7 +266,7 @@ export function renderBoard(
     <div class="board-shell ${activePlayer ? `active-${activePlayer.toLowerCase()}` : ""} ${slowMotion ? "slow-motion" : ""}${replaySettleClass}"${animationStyle}>
       <div class="board-octagon"></div>
       ${activeEdgeSvg(activePlayer)}
-      <div class="board-center">Brandi<br/>Dog</div>
+      <div class="board-center">${centerContent}</div>
       ${track}${safe}${bases}${pawnHtml}${replayEndpointHtml}
       <span class="seat-label a1 ${activePlayer === "A1" ? "active" : ""}">${labelFor("A1")}</span>
       <span class="seat-label b1 ${activePlayer === "B1" ? "active" : ""}">${labelFor("B1")}</span>

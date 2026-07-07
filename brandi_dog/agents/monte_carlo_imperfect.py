@@ -2,17 +2,31 @@ from __future__ import annotations
 
 import math
 import multiprocessing as mp
+import os
 import random
 from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
+from pathlib import Path
 from dataclasses import replace
 from typing import Optional
 
 from brandi_dog.agents import action_evaluation, AdvancedHeuristicAgent
 from brandi_dog.agents.heuristic_agent import HeuristicAgent
+from brandi_dog.agents.deep_learning_agent import DeepLearningAgent
 from brandi_dog.agents.random_legal_agent import RandomLegalAgent
 from brandi_dog.engine.actions import Action, DiscardHandAction, SkipTurnAction
 from brandi_dog.engine.engine import GameEngine
 from brandi_dog.engine.state import GameState, PlayerId, RoundStage, Team, team_of
+
+
+MONTE_CARLO_IMITATION_POLICY = "monte_carlo_imitation"
+DEFAULT_MONTE_CARLO_IMITATION_WEIGHTS = (
+    Path(__file__).resolve().parents[2]
+    / "data"
+    / "datasets"
+    / "monte_carlo_imitation"
+    / "monte_carlo_model_learning_v2.pt"
+)
 
 
 def _rollout_seed(base_seed: int, candidate_index: int, rollout_index: int) -> int:
@@ -108,7 +122,22 @@ def _select_rollout_action(
         return HeuristicAgent(seed=seed).select_action(engine, state)
     if rollout_policy == "advanced_heuristic":
         return AdvancedHeuristicAgent(seed=seed, style="balanced").select_action(engine, state)
+    if rollout_policy == MONTE_CARLO_IMITATION_POLICY:
+        return _shared_monte_carlo_imitation_rollout_agent().select_action(engine, state)
     return HeuristicAgent(seed=seed).select_action(engine, state)
+
+
+@lru_cache(maxsize=1)
+def _shared_monte_carlo_imitation_rollout_agent() -> DeepLearningAgent:
+    weights_path = Path(os.environ.get("BRANDI_MONTE_CARLO_IMITATION_WEIGHTS", str(DEFAULT_MONTE_CARLO_IMITATION_WEIGHTS)))
+    if not weights_path.exists():
+        raise RuntimeError(f"Monte Carlo imitation rollout checkpoint not found: {weights_path}")
+    return DeepLearningAgent(
+        seed=0,
+        weights_path=str(weights_path),
+        device=os.environ.get("BRANDI_MONTE_CARLO_IMITATION_DEVICE", "auto"),
+        encoder="auto",
+    )
 
 
 class ImperfectInformationMonteCarloAgent:
@@ -132,8 +161,8 @@ class ImperfectInformationMonteCarloAgent:
             raise ValueError("top_k must be greater than zero")
         if rollouts_per_action <= 0:
             raise ValueError("rollouts_per_action must be greater than zero")
-        if rollout_policy not in {"advanced_heuristic", "heuristic", "random"}:
-            raise ValueError("rollout_policy must be one of: advanced_heuristic, heuristic, random")
+        if rollout_policy not in {"advanced_heuristic", "heuristic", "random", MONTE_CARLO_IMITATION_POLICY}:
+            raise ValueError("rollout_policy must be one of: advanced_heuristic, heuristic, random, monte_carlo_imitation")
         if rollout_workers <= 0:
             raise ValueError("rollout_workers must be greater than zero")
         self.seed = seed

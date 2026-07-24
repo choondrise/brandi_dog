@@ -1,11 +1,23 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
 [project]
-name = "matersthesis"
+name = "masters-thesis"
 version = "0.1.0"
 description = "Deterministic Brändi Dog rules engine and simulation core"
 requires-python = ">=3.9"
 dependencies = [
     "torch>=2.8.0",
+    "packaging>=21.0",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=7.4"]
+
+[tool.setuptools.packages.find]
+include = [
+    "brandi_dog*",
+    "presentation",
+    "presentation.thesis_experiments*",
+]

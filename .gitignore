@@ -55,8 +55,18 @@ frontend/public/cards/archive/
 !/data/datasets/monte_carlo_imitation/
 /data/datasets/monte_carlo_imitation/*
 !/data/datasets/monte_carlo_imitation/monte_carlo_model_learning_v2.pt
+!/data/datasets/imitation_v2/
+/data/datasets/imitation_v2/*
+!/data/datasets/imitation_v2/ranking_model_v2.pt
 backend/data/
 /runs/
+!/runs/
+/runs/*
+!/runs/ppo_ranking_v2_seed1/
+/runs/ppo_ranking_v2_seed1/*
+!/runs/ppo_ranking_v2_seed1/checkpoints/
+/runs/ppo_ranking_v2_seed1/checkpoints/*
+!/runs/ppo_ranking_v2_seed1/checkpoints/actor_final.pt
 /stats
 brandi_dog/simulations/data/
 
@@ -67,8 +77,18 @@ brandi_dog/simulations/data/
 *.onnx
 !brandi_dog/agents/reinforcement_learning/checkpoints/.gitkeep
 !data/datasets/monte_carlo_imitation/monte_carlo_model_learning_v2.pt
+!data/datasets/imitation_v2/ranking_model_v2.pt
+!runs/ppo_ranking_v2_seed1/checkpoints/actor_final.pt
 
 # Temporary files
 *.tmp
 *.temp
 *.bak
+
+# Publish only the reproducible evaluation runtime. Thesis text, notebooks,
+# raw results, generated figures, and build output remain local.
+/presentation/*
+!/presentation/__init__.py
+!/presentation/requirements-evaluation.txt
+!/presentation/REMOTE_EVALUATION.md
+!/presentation/thesis_experiments/

@@ -20,12 +20,20 @@ from brandi_dog.engine.state import GameState, PlayerId, RoundStage, Team, team_
 
 
 MONTE_CARLO_IMITATION_POLICY = "monte_carlo_imitation"
+PPO_ROLLOUT_POLICY = "ppo"
 DEFAULT_MONTE_CARLO_IMITATION_WEIGHTS = (
     Path(__file__).resolve().parents[2]
     / "data"
     / "datasets"
     / "monte_carlo_imitation"
     / "monte_carlo_model_learning_v2.pt"
+)
+DEFAULT_PPO_ROLLOUT_WEIGHTS = (
+    Path(__file__).resolve().parents[2]
+    / "runs"
+    / "ppo_ranking_v2_seed1"
+    / "checkpoints"
+    / "actor_final.pt"
 )
 
 
@@ -124,6 +132,8 @@ def _select_rollout_action(
         return AdvancedHeuristicAgent(seed=seed, style="balanced").select_action(engine, state)
     if rollout_policy == MONTE_CARLO_IMITATION_POLICY:
         return _shared_monte_carlo_imitation_rollout_agent().select_action(engine, state)
+    if rollout_policy == PPO_ROLLOUT_POLICY:
+        return _shared_ppo_rollout_agent().select_action(engine, state)
     return HeuristicAgent(seed=seed).select_action(engine, state)
 
 
@@ -140,6 +150,19 @@ def _shared_monte_carlo_imitation_rollout_agent() -> DeepLearningAgent:
     )
 
 
+@lru_cache(maxsize=1)
+def _shared_ppo_rollout_agent() -> DeepLearningAgent:
+    weights_path = Path(os.environ.get("BRANDI_PPO_ROLLOUT_WEIGHTS", str(DEFAULT_PPO_ROLLOUT_WEIGHTS)))
+    if not weights_path.exists():
+        raise RuntimeError(f"PPO rollout checkpoint not found: {weights_path}")
+    return DeepLearningAgent(
+        seed=0,
+        weights_path=str(weights_path),
+        device=os.environ.get("BRANDI_PPO_ROLLOUT_DEVICE", "auto"),
+        encoder="v2",
+    )
+
+
 class ImperfectInformationMonteCarloAgent:
     """Limited-horizon Monte Carlo agent with randomized hidden opponent hands.
 
@@ -147,6 +170,11 @@ class ImperfectInformationMonteCarloAgent:
     For each rollout index, non-observer hands are re-sampled while preserving
     hand sizes. The same sampled hidden state is reused across all top-k
     candidates for that rollout index, reducing variance between candidates.
+
+    Team-swap decisions use a separate seat-independent policy. The engine
+    records swap selections sequentially, so treating an unresolved swap as a
+    normal determinized rollout would either expose the teammate's pending card
+    or randomize that card out of the hand from which it must be removed.
     """
 
     def __init__(
@@ -156,26 +184,45 @@ class ImperfectInformationMonteCarloAgent:
         rollouts_per_action: int = 2,
         rollout_policy: str = "advanced_heuristic",
         rollout_workers: int = 1,
+        swap_policy: str = "advanced_heuristic",
     ):
         if top_k <= 0:
             raise ValueError("top_k must be greater than zero")
         if rollouts_per_action <= 0:
             raise ValueError("rollouts_per_action must be greater than zero")
-        if rollout_policy not in {"advanced_heuristic", "heuristic", "random", MONTE_CARLO_IMITATION_POLICY}:
-            raise ValueError("rollout_policy must be one of: advanced_heuristic, heuristic, random, monte_carlo_imitation")
+        valid_rollout_policies = {
+            "advanced_heuristic",
+            "heuristic",
+            "random",
+            MONTE_CARLO_IMITATION_POLICY,
+            PPO_ROLLOUT_POLICY,
+        }
+        if rollout_policy not in valid_rollout_policies:
+            choices = ", ".join(sorted(valid_rollout_policies))
+            raise ValueError(f"rollout_policy must be one of: {choices}")
         if rollout_workers <= 0:
             raise ValueError("rollout_workers must be greater than zero")
+        if swap_policy not in {"advanced_heuristic", "heuristic"}:
+            raise ValueError("swap_policy must be one of: advanced_heuristic, heuristic")
         self.seed = seed
         self.top_k = top_k
         self.rollouts_per_action = rollouts_per_action
         self.rollout_policy = rollout_policy
         self.rollout_workers = min(4, rollout_workers)
+        self.swap_policy = swap_policy
         self.rng = random.Random(seed)
+        self._swap_agent = (
+            AdvancedHeuristicAgent(seed=seed, style="balanced")
+            if swap_policy == "advanced_heuristic"
+            else HeuristicAgent(seed=seed)
+        )
         self._rollout_executor: Optional[ProcessPoolExecutor] = None
 
     def select_action(self, engine: GameEngine, state: GameState) -> Action:
         if state.round_stage == RoundStage.GAME_OVER:
             raise RuntimeError("No legal actions available")
+        if state.round_stage == RoundStage.TEAM_SWAPS:
+            return self._swap_agent.select_action(engine, state)
 
         actor = action_evaluation.active_player_for_state(state)
         team = team_of(actor)
@@ -236,6 +283,8 @@ class ImperfectInformationMonteCarloAgent:
     def candidate_actions(self, engine: GameEngine, state: GameState) -> tuple[Action, ...]:
         if state.round_stage == RoundStage.GAME_OVER:
             return ()
+        if state.round_stage == RoundStage.TEAM_SWAPS:
+            return self._swap_agent.candidate_actions(engine, state)
         actor = action_evaluation.active_player_for_state(state)
         team = team_of(actor)
         return tuple(self._rank_and_select_candidates(engine, state, team))

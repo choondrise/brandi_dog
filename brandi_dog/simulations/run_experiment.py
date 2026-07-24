@@ -31,24 +31,25 @@ def build_default_config(
     checkpoint_1 = root_dir / "runs" / "self_play_league" / "checkpoints" / "candidates" / "candidate_iter_1.pt"
     rl_weights_path_0 = root_dir / "brandi_dog" / "agents" / "reinforcement_learning" / "checkpoints" / "agent_0" / "checkpoint_agent_0_4000.pt"
     rl_weights_path_1 = root_dir / "brandi_dog" / "agents" / "reinforcement_learning" / "checkpoints" / "agent_0" / "checkpoint_agent_0_final.pt"
+    rl_weights_path_2 = root_dir / "runs" / "ppo_ranking_v2_seed1" / "checkpoints" / "actor_final.pt"
     return ExperimentConfig(
-        experiment_name="advanced_heuristic_+_random_vs_random_legal",
+        experiment_name="actor_final_vs_imperfect_monte_carlo",
         num_games=num_games,
         seed=seed,
         agents_by_player={
-            PlayerId.A1: AdvancedHeuristicAgent(
-                seed=seed * 17 + 1),
-            PlayerId.A2: RandomLegalAgent(
-                seed=seed * 17 + 2),
-            PlayerId.B1: RandomLegalAgent(
+            PlayerId.A1: DeepLearningAgent(
+                seed=seed * 17 + 1, weights_path=str(rl_weights_path_2)),
+            PlayerId.A2: DeepLearningAgent(
+                seed=seed * 17 + 2, weights_path=str(rl_weights_path_2)),
+            PlayerId.B1: ImperfectInformationMonteCarloAgent(
                 seed=seed * 17 + 3),
-            PlayerId.B2: RandomLegalAgent(
+            PlayerId.B2: ImperfectInformationMonteCarloAgent(
                 seed=seed * 17 + 4),
         },
         output_path=output_path,
         max_turns=max_turns,
-        team_a_label="Advanced Heuristic + Random",
-        team_b_label="Random + Random",
+        team_a_label="Actor Final",
+        team_b_label="Imperfect information Monte Carlo",
     )
 
 

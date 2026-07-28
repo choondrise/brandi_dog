@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import multiprocessing as mp
 import os
 import random
@@ -14,6 +13,7 @@ from brandi_dog.agents import action_evaluation, AdvancedHeuristicAgent
 from brandi_dog.agents.heuristic_agent import HeuristicAgent
 from brandi_dog.agents.deep_learning_agent import DeepLearningAgent
 from brandi_dog.agents.random_legal_agent import RandomLegalAgent
+from brandi_dog.agents.standard_policy import STYLE_WEIGHTS, heuristic_state_value
 from brandi_dog.engine.actions import Action, DiscardHandAction, SkipTurnAction
 from brandi_dog.engine.engine import GameEngine
 from brandi_dog.engine.state import GameState, PlayerId, RoundStage, Team, team_of
@@ -60,7 +60,7 @@ def _run_round_rollout_job(job) -> float:
     if rollout_state is None:
         return -1_000_000.0
     if action_evaluation.is_end_of_current_round(rollout_state):
-        return action_evaluation.score_state_for_team(rollout_state, team)
+        return heuristic_state_value(rollout_state, team, STYLE_WEIGHTS["balanced"])
 
     max_rollout_turns = sum(len(hand) for hand in rollout_state.hands) + 8
     turns = 0
@@ -82,7 +82,7 @@ def _run_round_rollout_job(job) -> float:
         rollout_state = next_state
         turns += 1
 
-    return action_evaluation.score_state_for_team(rollout_state, team)
+    return heuristic_state_value(rollout_state, team, STYLE_WEIGHTS["balanced"])
 
 
 def _determinize_hidden_hands(state: GameState, observer: PlayerId, rng: random.Random) -> GameState:
@@ -184,7 +184,7 @@ class ImperfectInformationMonteCarloAgent:
         rollouts_per_action: int = 2,
         rollout_policy: str = "advanced_heuristic",
         rollout_workers: int = 1,
-        swap_policy: str = "advanced_heuristic",
+        simplify_seven_pawn_threshold: int = 4,
     ):
         if top_k <= 0:
             raise ValueError("top_k must be greater than zero")
@@ -202,19 +202,16 @@ class ImperfectInformationMonteCarloAgent:
             raise ValueError(f"rollout_policy must be one of: {choices}")
         if rollout_workers <= 0:
             raise ValueError("rollout_workers must be greater than zero")
-        if swap_policy not in {"advanced_heuristic", "heuristic"}:
-            raise ValueError("swap_policy must be one of: advanced_heuristic, heuristic")
         self.seed = seed
         self.top_k = top_k
         self.rollouts_per_action = rollouts_per_action
         self.rollout_policy = rollout_policy
         self.rollout_workers = min(4, rollout_workers)
-        self.swap_policy = swap_policy
         self.rng = random.Random(seed)
-        self._swap_agent = (
-            AdvancedHeuristicAgent(seed=seed, style="balanced")
-            if swap_policy == "advanced_heuristic"
-            else HeuristicAgent(seed=seed)
+        self._heuristic_policy = AdvancedHeuristicAgent(
+            seed=seed,
+            style="balanced",
+            simplify_seven_pawn_threshold=simplify_seven_pawn_threshold,
         )
         self._rollout_executor: Optional[ProcessPoolExecutor] = None
 
@@ -222,7 +219,7 @@ class ImperfectInformationMonteCarloAgent:
         if state.round_stage == RoundStage.GAME_OVER:
             raise RuntimeError("No legal actions available")
         if state.round_stage == RoundStage.TEAM_SWAPS:
-            return self._swap_agent.select_action(engine, state)
+            return self._heuristic_policy.select_action(engine, state)
 
         actor = action_evaluation.active_player_for_state(state)
         team = team_of(actor)
@@ -231,13 +228,9 @@ class ImperfectInformationMonteCarloAgent:
             raise RuntimeError("No legal actions available")
 
         scores = self._score_candidates(state, actor, candidates, team)
-        best_index = 0
-        best_score = -math.inf
-        for candidate_index, score in enumerate(scores):
-            if score > best_score:
-                best_score = score
-                best_index = candidate_index
-        return candidates[best_index]
+        best_score = max(scores)
+        best = [candidate for candidate, score in zip(candidates, scores) if score == best_score]
+        return min(best, key=lambda action: self._heuristic_policy.action_tie_break_key(engine, action))
 
     def _score_candidates(self, state: GameState, observer: PlayerId, candidates: list[Action], team: Team) -> list[float]:
         jobs = [
@@ -284,7 +277,7 @@ class ImperfectInformationMonteCarloAgent:
         if state.round_stage == RoundStage.GAME_OVER:
             return ()
         if state.round_stage == RoundStage.TEAM_SWAPS:
-            return self._swap_agent.candidate_actions(engine, state)
+            return self._heuristic_policy.candidate_actions(engine, state)
         actor = action_evaluation.active_player_for_state(state)
         team = team_of(actor)
         return tuple(self._rank_and_select_candidates(engine, state, team))
@@ -293,10 +286,10 @@ class ImperfectInformationMonteCarloAgent:
         legal = engine.legal_actions(state)
         if not legal:
             return []
-        reduced = action_evaluation.candidate_actions(engine, state)
+        reduced = self._heuristic_policy.candidate_actions(engine, state)
         if not reduced:
             reduced = tuple(action for action in legal if isinstance(action, (DiscardHandAction, SkipTurnAction))) or legal
-        ranked = action_evaluation.rank_actions(engine, state, reduced, team)
+        ranked = self._heuristic_policy.rank_actions(engine, state, reduced)
         return ranked[: self.top_k]
 
 

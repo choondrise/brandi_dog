@@ -70,7 +70,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--win-reward", type=float, default=1.0)
     parser.add_argument("--loss-reward", type=float, default=-1.0)
     parser.add_argument("--capped-reward", type=float, default=0.0)
-    parser.add_argument("--swap-policy", choices=("heuristic", "advanced"), default="heuristic")
 
     parser.add_argument("--warmup-end-fraction", type=float, default=0.15)
     parser.add_argument("--target-phase-start-fraction", type=float, default=0.75)
@@ -138,7 +137,6 @@ def config_from_args(args: argparse.Namespace) -> PPOTrainingConfig:
         warmup_mix=args.warmup_mix,
         main_mix=args.main_mix,
         target_mix=args.target_mix,
-        swap_policy=args.swap_policy,
         checkpoint_every_games=args.checkpoint_every_games,
         snapshot_every_games=args.snapshot_every_games,
         evaluation_every_games=args.evaluation_every_games,

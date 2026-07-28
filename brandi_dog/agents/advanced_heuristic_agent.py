@@ -4,19 +4,15 @@ import random
 from dataclasses import dataclass
 from typing import Optional
 
-from brandi_dog.engine import rules as engine_rules
 from brandi_dog.engine.actions import (
     Action,
     MoveDirection,
-    DiscardHandAction,
     PlayEnterAction,
     PlayJackSwapAction,
     PlaySevenSplitAction,
     PlayStepCardAction,
-    SkipTurnAction,
-    SwapCardAction,
 )
-from brandi_dog.engine.board import MAIN_TRACK_LENGTH, entry_index, simulate_step_move
+from brandi_dog.engine.board import MAIN_TRACK_LENGTH, simulate_step_move
 from brandi_dog.engine.cards import Card, Rank
 from brandi_dog.engine.engine import GameEngine
 from brandi_dog.engine.state import (
@@ -29,39 +25,27 @@ from brandi_dog.engine.state import (
     Team,
     active_swap_player,
     get_pawn_position,
-    hand_of,
-    pawn_safe_entry_ready,
     player_pawns,
     team_of,
 )
-
-ENTRY_RANKS = {Rank.ACE, Rank.KING, Rank.JOKER}
-CARD_VALUE: dict[Rank, int] = {
-    Rank.TWO: 2,
-    Rank.THREE: 3,
-    Rank.FOUR: 4,
-    Rank.FIVE: 5,
-    Rank.SIX: 6,
-    Rank.SEVEN: 7,
-    Rank.EIGHT: 8,
-    Rank.NINE: 9,
-    Rank.TEN: 10,
-    Rank.JACK: 11,
-    Rank.QUEEN: 12,
-    Rank.KING: 13,
-    Rank.ACE: 14,
-    Rank.JOKER: 15,
-}
-
-
-@dataclass(frozen=True)
-class _Weights:
-    safe_entry: float
-    enter_base: float
-    capture: float
-    progress: float
-    avoid_new_circle: float
-    preserve_joker: float
+from brandi_dog.agents.standard_policy import (
+    STYLE_WEIGHTS,
+    action_card_id,
+    action_card_rank,
+    apply_action_for_evaluation,
+    capture_count,
+    deterministic_action_key,
+    entry_gain,
+    heuristic_state_value,
+    heuristic_transition_score,
+    pawn_progress,
+    rank_actions_by_heuristic,
+    reduce_standard_candidates,
+    safe_entry_gain,
+    select_standard_swap_action,
+    starts_new_circle,
+    team_progress,
+)
 
 
 @dataclass
@@ -89,34 +73,6 @@ class _Intention:
     target: Optional[PawnRef] = None
     min_steps: Optional[int] = None
     max_steps: Optional[int] = None
-
-
-STYLE_WEIGHTS: dict[str, _Weights] = {
-    "balanced": _Weights(
-        safe_entry=1000.0,
-        enter_base=450.0,
-        capture=650.0,
-        progress=8.0,
-        avoid_new_circle=150.0,
-        preserve_joker=15.0,
-    ),
-    "aggressive": _Weights(
-        safe_entry=900.0,
-        enter_base=350.0,
-        capture=1000.0,
-        progress=10.0,
-        avoid_new_circle=80.0,
-        preserve_joker=5.0,
-    ),
-    "defensive": _Weights(
-        safe_entry=1300.0,
-        enter_base=600.0,
-        capture=400.0,
-        progress=5.0,
-        avoid_new_circle=300.0,
-        preserve_joker=30.0,
-    ),
-}
 
 
 class AdvancedHeuristicAgent:
@@ -154,60 +110,16 @@ class AdvancedHeuristicAgent:
 
     def candidate_actions(self, engine: GameEngine, state: GameState) -> tuple[Action, ...]:
         options = engine.legal_actions(state)
-        if state.round_stage != RoundStage.PLAY_LOOP:
-            return options
-        return self._simplify_large_team_sevens(engine, state, options)
-
-    def _simplify_large_team_sevens(
-        self,
-        engine: GameEngine,
-        state: GameState,
-        options: tuple[Action, ...],
-    ) -> tuple[Action, ...]:
-        seven_actions = [action for action in options if isinstance(action, PlaySevenSplitAction)]
-        if not seven_actions:
-            return options
-
-        team = team_of(state.play_current)
-        movable_pawns = self._team_movable_seven_pawns(state, team)
-        if len(movable_pawns) <= self.simplify_seven_pawn_threshold:
-            return options
-
-        non_seven = [action for action in options if not isinstance(action, PlaySevenSplitAction)]
-        simplified = self._single_pawn_seven_actions(engine, state, seven_actions, movable_pawns)
-        if not simplified:
-            return options
-
-        self.stats.seven_simplified_decisions += 1
-        self.stats.seven_actions_removed += max(0, len(seven_actions) - len(simplified))
-        return tuple(non_seven + simplified)
-
-    def _team_movable_seven_pawns(self, state: GameState, team: Team) -> tuple[PawnRef, ...]:
-        return tuple(
-            pawn
-            for player in TEAM_PLAYERS[team]
-            for pawn in player_pawns(player)
-            if get_pawn_position(state, pawn).kind != PositionKind.BASE
+        reduction = reduce_standard_candidates(
+            engine,
+            state,
+            options,
+            simplify_seven_pawn_threshold=self.simplify_seven_pawn_threshold,
         )
-
-    def _single_pawn_seven_actions(
-        self,
-        engine: GameEngine,
-        state: GameState,
-        seven_actions: list[PlaySevenSplitAction],
-        movable_pawns: tuple[PawnRef, ...],
-    ) -> list[Action]:
-        movable = set(movable_pawns)
-        selected: dict[tuple[int, Rank, PlayerId, PawnRef, bool], PlaySevenSplitAction] = {}
-        for action in seven_actions:
-            if len(action.moves) != 1:
-                continue
-            move = action.moves[0]
-            if move.pawn not in movable or move.steps != 7:
-                continue
-            key = (action.card_id, action.represented_rank, action.player, move.pawn, move.prefer_safe_entry)
-            selected[key] = action
-        return sorted(selected.values(), key=lambda action: (self._action_card_value(engine, action), action.card_id, repr(action)))
+        if reduction.simplified_seven:
+            self.stats.seven_simplified_decisions += 1
+            self.stats.seven_actions_removed += reduction.removed_seven_actions
+        return reduction.actions
 
     def rank_actions(self, engine: GameEngine, state: GameState, actions: tuple[Action, ...]) -> list[Action]:
         """Return actions ordered from best to worst by this agent's immediate heuristic score."""
@@ -217,15 +129,13 @@ class AdvancedHeuristicAgent:
         else:
             actor = state.play_current
         team = team_of(actor)
-        return sorted(
-            list(actions),
-            key=lambda action: (
-                -self._score_action(engine, state, action, team),
-                self._action_card_value(engine, action),
-                self._action_card_id(action),
-                repr(action),
-            ),
-        )
+        return rank_actions_by_heuristic(engine, state, actions, team, self.weights)
+
+    def state_value(self, state: GameState, team: Team) -> float:
+        return heuristic_state_value(state, team, self.weights)
+
+    def action_tie_break_key(self, engine: GameEngine, action: Action) -> tuple[int, int, str]:
+        return deterministic_action_key(action, engine.cards_by_id)
 
     def reset_stats(self) -> None:
         self.stats = AdvancedHeuristicStats()
@@ -263,16 +173,7 @@ class AdvancedHeuristicAgent:
         actor: PlayerId,
         cards_by_id: dict[int, Card],
     ) -> Action:
-        swaps = [action for action in options if isinstance(action, SwapCardAction)]
-        if not swaps:
-            return options[0]
-        hand = hand_of(state, actor)
-        entry_cards = [card_id for card_id in hand if cards_by_id[card_id].rank in ENTRY_RANKS]
-        if len(entry_cards) >= 2:
-            entry_swaps = [action for action in swaps if cards_by_id[action.card_id].rank in ENTRY_RANKS]
-            if entry_swaps:
-                return min(entry_swaps, key=lambda action: (CARD_VALUE[cards_by_id[action.card_id].rank], action.card_id))
-        return min(swaps, key=lambda action: (CARD_VALUE.get(cards_by_id[action.card_id].rank, 0), action.card_id))
+        return select_standard_swap_action(options, state, actor, cards_by_id)
 
     def _select_play_action(
         self,
@@ -431,22 +332,10 @@ class AdvancedHeuristicAgent:
         scored = [(self._score_action(engine, state, action, team), action) for action in actions]
         best_score = max(score for score, _ in scored)
         best = [action for score, action in scored if score == best_score]
-        return min(best, key=lambda action: (self._action_card_value(engine, action), self._action_card_id(action), repr(action)))
+        return min(best, key=lambda action: self.action_tie_break_key(engine, action))
 
     def _score_action(self, engine: GameEngine, state: GameState, action: Action, team: Team) -> float:
-        next_state = self._try_apply_action(engine, state, action)
-        if next_state is None:
-            return -1_000_000.0
-        score = 0.0
-        score += self.weights.safe_entry * self._safe_entry_gain(state, next_state, team)
-        score += self.weights.enter_base * self._entry_gain(action, team)
-        score += self.weights.capture * self._capture_count(state, next_state, team)
-        score += self.weights.progress * (self._team_progress(next_state, team) - self._team_progress(state, team))
-        if not self._starts_new_circle(state, action):
-            score += self.weights.avoid_new_circle
-        if self._action_card_rank(engine, action) == Rank.JOKER:
-            score -= self.weights.preserve_joker
-        return score
+        return heuristic_transition_score(engine, state, action, team, self.weights)
 
     def _safe_entry_steps(self, state: GameState, pawn: PawnRef) -> Optional[int]:
         for steps in range(1, 14):
@@ -489,24 +378,7 @@ class AdvancedHeuristicAgent:
         return min_steps == 0
 
     def _try_apply_action(self, engine: GameEngine, state: GameState, action: Action) -> Optional[GameState]:
-        try:
-            if isinstance(action, SwapCardAction):
-                return engine_rules._apply_swap_action(state, action)
-            if isinstance(action, SkipTurnAction):
-                return engine_rules.apply_action(state, action, engine.cards_by_id)
-            if isinstance(action, DiscardHandAction):
-                return engine_rules._apply_discard_hand_action(state, action)
-            if isinstance(action, PlayEnterAction):
-                return engine_rules._apply_play_enter_action(state, action, engine.cards_by_id)
-            if isinstance(action, PlayStepCardAction):
-                return engine_rules._apply_play_step_action(state, action, engine.cards_by_id)
-            if isinstance(action, PlayJackSwapAction):
-                return engine_rules._apply_play_jack_action(state, action, engine.cards_by_id)
-            if isinstance(action, PlaySevenSplitAction):
-                return engine_rules._apply_play_seven_action(state, action, engine.cards_by_id)
-            return engine_rules.apply_action(state, action, engine.cards_by_id)
-        except ValueError:
-            return None
+        return apply_action_for_evaluation(engine, state, action)
 
     def _moved_pawns(self, action: Action) -> tuple[PawnRef, ...]:
         if isinstance(action, PlayEnterAction):
@@ -520,80 +392,28 @@ class AdvancedHeuristicAgent:
         return ()
 
     def _safe_entry_gain(self, before: GameState, after: GameState, team: Team) -> int:
-        gain = 0
-        for player in TEAM_PLAYERS[team]:
-            for pawn in player_pawns(player):
-                before_pos = get_pawn_position(before, pawn)
-                after_pos = get_pawn_position(after, pawn)
-                if before_pos.kind != PositionKind.SAFE and after_pos.kind == PositionKind.SAFE:
-                    gain += 1
-                elif before_pos.kind == PositionKind.SAFE and after_pos.kind == PositionKind.SAFE:
-                    if before_pos.index is not None and after_pos.index is not None and after_pos.index > before_pos.index:
-                        gain += 1
-        return gain
+        return safe_entry_gain(before, after, team)
 
     def _entry_gain(self, action: Action, team: Team) -> int:
-        if isinstance(action, PlayEnterAction) and team_of(action.pawn.owner) == team:
-            return 1
-        return 0
+        return entry_gain(action, team)
 
     def _capture_count(self, before: GameState, after: GameState, team: Team) -> int:
-        captures = 0
-        for player in PlayerId:
-            if team_of(player) == team:
-                continue
-            for pawn in player_pawns(player):
-                before_pos = get_pawn_position(before, pawn)
-                after_pos = get_pawn_position(after, pawn)
-                if before_pos.kind != PositionKind.BASE and after_pos.kind == PositionKind.BASE:
-                    captures += 1
-        return captures
+        return capture_count(before, after, team)
 
     def _team_progress(self, state: GameState, team: Team) -> int:
-        return sum(self._pawn_progress(state, pawn) for player in TEAM_PLAYERS[team] for pawn in player_pawns(player))
+        return team_progress(state, team)
 
     def _pawn_progress(self, state: GameState, pawn: PawnRef) -> int:
-        position = get_pawn_position(state, pawn)
-        if position.kind == PositionKind.BASE:
-            return 0
-        if position.kind == PositionKind.SAFE and position.index is not None:
-            return 1000 + position.index
-        if position.kind == PositionKind.TRACK and position.index is not None:
-            progress = 1 + ((position.index - entry_index(pawn.owner)) % MAIN_TRACK_LENGTH)
-            if pawn_safe_entry_ready(state, pawn):
-                progress += MAIN_TRACK_LENGTH
-            return progress
-        return 0
+        return pawn_progress(state, pawn)
 
     def _starts_new_circle(self, state: GameState, action: Action) -> bool:
-        if isinstance(action, PlayStepCardAction):
-            if not pawn_safe_entry_ready(state, action.pawn):
-                return False
-            path = simulate_step_move(
-                state,
-                action.pawn,
-                direction=action.direction,
-                steps=action.steps,
-                prefer_safe_entry=action.prefer_safe_entry,
-            )
-            return path is not None and path.crossed_own_entry_from_behind and path.end.kind == PositionKind.TRACK
-        if isinstance(action, PlaySevenSplitAction):
-            return any((not move.prefer_safe_entry) and pawn_safe_entry_ready(state, move.pawn) for move in action.moves)
-        return False
+        return starts_new_circle(state, action)
 
     def _action_card_id(self, action: Action) -> int:
-        if isinstance(action, (SwapCardAction, PlayEnterAction, PlayStepCardAction, PlaySevenSplitAction, PlayJackSwapAction)):
-            return action.card_id
-        return 10_000
+        return action_card_id(action)
 
     def _action_card_rank(self, engine: GameEngine, action: Action) -> Optional[Rank]:
-        card_id = self._action_card_id(action)
-        if card_id in engine.cards_by_id:
-            return engine.cards_by_id[card_id].rank
-        return None
+        return action_card_rank(action, engine.cards_by_id)
 
     def _action_card_value(self, engine: GameEngine, action: Action) -> int:
-        rank = self._action_card_rank(engine, action)
-        if rank is None:
-            return 10_000
-        return CARD_VALUE.get(rank, 0)
+        return self.action_tie_break_key(engine, action)[0]

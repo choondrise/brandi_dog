@@ -63,12 +63,12 @@ class SharedPolicyRuntime:
         self.delegate.model.eval()
         self.generator = torch.Generator(device="cpu")
         self.value_encoder = CentralValueEncoder()
-        self.advanced_swap_agent = AdvancedHeuristicAgent(seed=config.seed)
+        self.standard_swap_agent = AdvancedHeuristicAgent(seed=config.seed)
 
     def reset(self, seed: int) -> None:
         self.generator.manual_seed(seed)
         self._reset_agent_rng(self.delegate, seed + 11)
-        self.advanced_swap_agent.rng = random.Random(seed + 17)
+        self.standard_swap_agent.rng = random.Random(seed + 17)
 
     def choose_play_action(
         self,
@@ -106,9 +106,7 @@ class SharedPolicyRuntime:
         return _PolicyChoice(actions[selected], record)
 
     def choose_swap_action(self, engine: GameEngine, state: GameState):
-        if self.config.swap_policy == "advanced":
-            return self.advanced_swap_agent.select_action(engine, state)
-        return self.delegate.fallback_agent.select_action(engine, state)
+        return self.standard_swap_agent.select_action(engine, state)
 
     @staticmethod
     def _reset_agent_rng(agent, seed: int) -> None:

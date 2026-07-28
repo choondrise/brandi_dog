@@ -37,6 +37,7 @@ from brandi_dog.agents.supervised_learning.encoders import (
 )
 from brandi_dog.agents.supervised_learning.model import RankingScorer, torch
 from brandi_dog.agents.supervised_learning.serializers import serialize_card_map, serialize_state
+from brandi_dog.agents.standard_policy import deterministic_action_key
 
 
 class DeepLearningAgent:
@@ -93,8 +94,18 @@ class DeepLearningAgent:
         # Use the same kind of candidate reduction that made the expert fast, especially for large seven turns.
         candidate_actions = self.candidate_agent.candidate_actions(engine, state)
         if candidate_actions:
-            return candidate_actions
-        return engine.legal_actions(state)
+            return tuple(
+                sorted(
+                    candidate_actions,
+                    key=lambda action: deterministic_action_key(action, engine.cards_by_id),
+                )
+            )
+        return tuple(
+            sorted(
+                engine.legal_actions(state),
+                key=lambda action: deterministic_action_key(action, engine.cards_by_id),
+            )
+        )
 
     def _encode_live_actions(self, engine: GameEngine, state: GameState, actions: tuple[Action, ...]) -> list[list[float]]:
         active_player = int(state.play_current)

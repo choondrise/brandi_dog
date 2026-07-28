@@ -6,7 +6,6 @@ from brandi_dog.engine import rules as engine_rules
 from brandi_dog.engine.actions import (
     Action,
     DiscardHandAction,
-    MoveDirection,
     PlayEnterAction,
     PlayJackSwapAction,
     PlaySevenSplitAction,
@@ -14,42 +13,32 @@ from brandi_dog.engine.actions import (
     SkipTurnAction,
     SwapCardAction,
 )
-from brandi_dog.engine.board import MAIN_TRACK_LENGTH, entry_index, simulate_step_move
 from brandi_dog.engine.cards import Card, Rank
 from brandi_dog.engine.engine import GameEngine
 from brandi_dog.engine.state import (
-    TEAM_PLAYERS,
     GameState,
     PawnRef,
     PlayerId,
-    PositionKind,
     RoundStage,
     Team,
     active_swap_player,
-    get_pawn_position,
     hand_of,
-    pawn_safe_entry_ready,
-    player_pawns,
-    team_of,
+)
+from brandi_dog.agents.standard_policy import (
+    CARD_VALUE as CARD_ORDER,
+    STYLE_WEIGHTS,
+    action_card_id as standard_action_card_id,
+    apply_action_for_evaluation,
+    deterministic_action_key,
+    heuristic_state_value,
+    heuristic_transition_score,
+    pawn_progress as standard_pawn_progress,
+    rank_actions_by_heuristic,
+    reduce_standard_candidates,
+    starts_new_circle as standard_starts_new_circle,
 )
 
 JOKER_ACTION_TYPES = (PlayEnterAction, PlayStepCardAction, PlaySevenSplitAction, PlayJackSwapAction)
-CARD_ORDER: dict[Rank, int] = {
-    Rank.TWO: 2,
-    Rank.THREE: 3,
-    Rank.FOUR: 4,
-    Rank.FIVE: 5,
-    Rank.SIX: 6,
-    Rank.SEVEN: 7,
-    Rank.EIGHT: 8,
-    Rank.NINE: 9,
-    Rank.TEN: 10,
-    Rank.JACK: 11,
-    Rank.QUEEN: 12,
-    Rank.KING: 13,
-    Rank.ACE: 14,
-    Rank.JOKER: 15,
-}
 
 
 def active_player_for_state(state: GameState) -> PlayerId:
@@ -62,12 +51,14 @@ def candidate_actions(engine: GameEngine, state: GameState) -> tuple[Action, ...
     legal = engine.legal_actions(state)
     if not legal:
         return ()
-    # filtered = filter_redundant_joker_actions(state, legal, engine.cards_by_id)
-    # filtered = filter_duplicate_base_entries(filtered)
-    filtered = simplify_seven_actions(legal)
-    filtered = dedupe_actions(filtered, engine.cards_by_id)
-    if filtered:
-        return tuple(filtered)
+    reduced = reduce_standard_candidates(
+        engine,
+        state,
+        legal,
+        simplify_seven_pawn_threshold=4,
+    ).actions
+    if reduced:
+        return reduced
     fallback = [action for action in legal if isinstance(action, (DiscardHandAction, SkipTurnAction))]
     return tuple(fallback or legal)
 
@@ -128,45 +119,22 @@ def rank_actions(
     actions: Iterable[Action],
     team: Team,
 ) -> list[Action]:
-    return sorted(
-        actions,
-        key=lambda action: score_action_immediate(engine, state, action, team),
-        reverse=True,
-    )
+    return rank_actions_by_heuristic(engine, state, actions, team, STYLE_WEIGHTS["balanced"])
 
 
 def score_action_immediate(engine: GameEngine, state: GameState, action: Action, team: Team) -> tuple[float, int, int]:
-    next_state = apply_action_for_simulation(engine, state, action)
-    if next_state is None:
-        return (-1_000_000.0, -action_card_id(action), 0)
-
-    safe_gain = _team_safe_progress_gain(state, next_state, team)
-    entry_gain = 1 if isinstance(action, PlayEnterAction) and team_of(action.pawn.owner) == team else 0
-    captures = _capture_count_for_team(state, next_state, team)
-    progress_gain = _team_progress(next_state, team) - _team_progress(state, team)
-    avoids_new_circle = 0 if starts_new_circle(state, action) else 1
-    score = (safe_gain * 10_000.0) + (entry_gain * 3_000.0) + (captures * 2_000.0) + progress_gain + avoids_new_circle
-    return (score, -action_card_id(action), -CARD_ORDER.get(action_rank(action, engine.cards_by_id), 0))
+    score = heuristic_transition_score(engine, state, action, team, STYLE_WEIGHTS["balanced"])
+    card_value, card_id, _ = deterministic_action_key(action, engine.cards_by_id)
+    return (score, -card_value, -card_id)
 
 
 def score_state_for_team(state: GameState, team: Team) -> float:
-    if state.winner == team:
-        return 1_000_000.0
-    if state.winner is not None and state.winner != team:
-        return -1_000_000.0
-
-    opponent = Team.B if team == Team.A else Team.A
-    return _raw_team_score(state, team) - _raw_team_score(state, opponent)
+    return heuristic_state_value(state, team, STYLE_WEIGHTS["balanced"])
 
 
 def apply_action_for_simulation(engine: GameEngine, state: GameState, action: Action) -> Optional[GameState]:
-    try:
-        # Use apply_action directly instead of GameEngine.step. GameEngine.step automatically
-        # deals the next round when all hands are empty; limited-horizon rollouts must stop
-        # before that new random deal affects evaluation.
-        return engine_rules.apply_action(state, action, engine.cards_by_id)
-    except ValueError:
-        return None
+    # Avoid GameEngine.step: limited-horizon rollouts stop before a new deal.
+    return apply_action_for_evaluation(engine, state, action)
 
 
 def is_end_of_current_round(state: GameState) -> bool:
@@ -224,9 +192,7 @@ def action_key(action: Action, cards_by_id: dict[int, Card]) -> tuple:
 
 
 def action_card_id(action: Action) -> int:
-    if isinstance(action, (SwapCardAction, PlayEnterAction, PlayStepCardAction, PlaySevenSplitAction, PlayJackSwapAction)):
-        return action.card_id
-    return 10_000
+    return standard_action_card_id(action)
 
 
 def action_rank(action: Action, cards_by_id: dict[int, Card]) -> Rank:
@@ -249,77 +215,8 @@ def moved_pawns(action: Action) -> tuple[PawnRef, ...]:
 
 
 def starts_new_circle(state: GameState, action: Action) -> bool:
-    if isinstance(action, PlayStepCardAction):
-        if action.direction != MoveDirection.FORWARD or not pawn_safe_entry_ready(state, action.pawn):
-            return False
-        path = simulate_step_move(
-            state,
-            action.pawn,
-            direction=action.direction,
-            steps=action.steps,
-            prefer_safe_entry=action.prefer_safe_entry,
-        )
-        return path is not None and path.crossed_own_entry_from_behind and path.end.kind == PositionKind.TRACK
-    if isinstance(action, PlaySevenSplitAction):
-        return any((not move.prefer_safe_entry) and pawn_safe_entry_ready(state, move.pawn) for move in action.moves)
-    return False
+    return standard_starts_new_circle(state, action)
 
 
 def pawn_progress(state: GameState, pawn: PawnRef) -> int:
-    position = get_pawn_position(state, pawn)
-    if position.kind == PositionKind.BASE:
-        return 0
-    if position.kind == PositionKind.SAFE and position.index is not None:
-        return 1000 + position.index
-    if position.kind == PositionKind.TRACK and position.index is not None:
-        progress = 1 + ((position.index - entry_index(pawn.owner)) % MAIN_TRACK_LENGTH)
-        if pawn_safe_entry_ready(state, pawn):
-            progress += MAIN_TRACK_LENGTH
-        return progress
-    return 0
-
-
-def _team_safe_progress_gain(before: GameState, after: GameState, team: Team) -> int:
-    gain = 0
-    for player in TEAM_PLAYERS[team]:
-        for pawn in player_pawns(player):
-            before_pos = get_pawn_position(before, pawn)
-            after_pos = get_pawn_position(after, pawn)
-            if after_pos.kind != PositionKind.SAFE or after_pos.index is None:
-                continue
-            if before_pos.kind != PositionKind.SAFE:
-                gain += after_pos.index + 1
-            elif before_pos.index is not None and after_pos.index > before_pos.index:
-                gain += after_pos.index - before_pos.index
-    return gain
-
-
-def _capture_count_for_team(before: GameState, after: GameState, team: Team) -> int:
-    captures = 0
-    for player in PlayerId:
-        if team_of(player) == team:
-            continue
-        for pawn in player_pawns(player):
-            before_pos = get_pawn_position(before, pawn)
-            after_pos = get_pawn_position(after, pawn)
-            if before_pos.kind != PositionKind.BASE and after_pos.kind == PositionKind.BASE:
-                captures += 1
-    return captures
-
-
-def _team_progress(state: GameState, team: Team) -> int:
-    return sum(pawn_progress(state, pawn) for player in TEAM_PLAYERS[team] for pawn in player_pawns(player))
-
-
-def _raw_team_score(state: GameState, team: Team) -> float:
-    score = 0.0
-    for player in TEAM_PLAYERS[team]:
-        for pawn in player_pawns(player):
-            position = get_pawn_position(state, pawn)
-            if position.kind == PositionKind.BASE:
-                score -= 25.0
-            elif position.kind == PositionKind.SAFE and position.index is not None:
-                score += 500.0 + (position.index * 75.0)
-            elif position.kind == PositionKind.TRACK:
-                score += pawn_progress(state, pawn) * 4.0
-    return score
+    return standard_pawn_progress(state, pawn)

@@ -30,7 +30,6 @@ def monte_carlo(
     top_k: int = 3,
     rollouts_per_action: int = 2,
     rollout_policy: str = "advanced_heuristic",
-    swap_policy: str = "advanced_heuristic",
 ) -> AgentSpec:
     return _agent(
         "monte_carlo",
@@ -38,7 +37,6 @@ def monte_carlo(
         top_k=top_k,
         rollouts_per_action=rollouts_per_action,
         rollout_policy=rollout_policy,
-        swap_policy=swap_policy,
     )
 
 

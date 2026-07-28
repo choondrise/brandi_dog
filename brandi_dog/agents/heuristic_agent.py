@@ -11,6 +11,7 @@ from brandi_dog.agents.action_generation import (
     prune_to_capture_candidates_when_available,
     represented_ranks_for_card,
 )
+from brandi_dog.agents.standard_policy import select_standard_swap_action
 from brandi_dog.engine.actions import (
     Action,
     DiscardHandAction,
@@ -42,45 +43,6 @@ from brandi_dog.engine.state import (
     player_pawns,
     team_of,
 )
-
-ENTRY_RANKS = {Rank.ACE, Rank.KING, Rank.JOKER}
-
-NO_ENTRY_SWAP_STRENGTH: dict[Rank, int] = {
-    Rank.SEVEN: 11,
-    Rank.FOUR: 10,
-    Rank.JACK: 9,
-    Rank.QUEEN: 8,
-    Rank.TEN: 7,
-    Rank.NINE: 6,
-    Rank.EIGHT: 5,
-    Rank.SIX: 4,
-    Rank.FIVE: 3,
-    Rank.THREE: 2,
-    Rank.TWO: 1,
-}
-
-ENTRY_SWAP_GIVE_PRIORITY: dict[Rank, int] = {
-    Rank.JOKER: 1,
-    Rank.KING: 2,
-    Rank.ACE: 3,
-}
-
-FALLBACK_KEEP_STRENGTH: dict[Rank, int] = {
-    Rank.JOKER: 100,
-    Rank.ACE: 95,
-    Rank.KING: 90,
-    Rank.SEVEN: 80,
-    Rank.FOUR: 70,
-    Rank.JACK: 60,
-    Rank.QUEEN: 50,
-    Rank.TEN: 45,
-    Rank.NINE: 40,
-    Rank.EIGHT: 35,
-    Rank.SIX: 30,
-    Rank.FIVE: 25,
-    Rank.THREE: 20,
-    Rank.TWO: 10,
-}
 
 SEVEN_OPTION_SAMPLE_LIMIT = 24
 SEVEN_PLAN_BUILD_ATTEMPTS = 16
@@ -171,47 +133,7 @@ class HeuristicAgent:
         actor: PlayerId,
         cards_by_id: dict[int, Card],
     ) -> Action:
-        swaps = [action for action in options if isinstance(action, SwapCardAction)]
-        if not swaps:
-            return self.rng.choice(options)
-
-        hand = hand_of(state, actor)
-        entry_card_ids = [card_id for card_id in hand if cards_by_id[card_id].rank in ENTRY_RANKS]
-
-        # If we already have multiple entry cards, pass one to teammate.
-        if len(entry_card_ids) >= 2:
-            entry_swaps = [action for action in swaps if cards_by_id[action.card_id].rank in ENTRY_RANKS]
-            if entry_swaps:
-                return self._choose_max(
-                    entry_swaps,
-                    key=lambda action: (
-                        ENTRY_SWAP_GIVE_PRIORITY.get(cards_by_id[action.card_id].rank, 0),
-                        -action.card_id,
-                    ),
-                )
-
-        has_pawn_in_play = any(
-            get_pawn_position(state, pawn).kind != PositionKind.BASE for pawn in player_pawns(actor)
-        )
-
-        # If we cannot enter and have no pawn in play, feed teammate the strongest non-entry card.
-        if not entry_card_ids and not has_pawn_in_play:
-            return self._choose_max(
-                swaps,
-                key=lambda action: (
-                    NO_ENTRY_SWAP_STRENGTH.get(cards_by_id[action.card_id].rank, 0),
-                    -action.card_id,
-                ),
-            )
-
-        # Default: keep stronger cards and give a weaker one.
-        return self._choose_min(
-            swaps,
-            key=lambda action: (
-                FALLBACK_KEEP_STRENGTH.get(cards_by_id[action.card_id].rank, 0),
-                action.card_id,
-            ),
-        )
+        return select_standard_swap_action(options, state, actor, cards_by_id)
 
     def _play_options_for_agent(self, engine: GameEngine, state: GameState) -> tuple[Action, ...]:
         if state.round_stage != RoundStage.PLAY_LOOP:

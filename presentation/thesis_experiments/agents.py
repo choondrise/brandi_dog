@@ -40,7 +40,6 @@ def build_agent(spec: AgentSpec, seed: int):
             rollouts_per_action=int(agent_option(spec, "rollouts_per_action", 2)),
             rollout_policy=rollout_policy,
             rollout_workers=1,
-            swap_policy=str(agent_option(spec, "swap_policy", "advanced_heuristic")),
         )
     if spec.kind in {"ppo", "ranking"}:
         default_path = DEFAULT_PPO_WEIGHTS if spec.kind == "ppo" else DEFAULT_RANKING_WEIGHTS

@@ -84,11 +84,6 @@ def test_second_seat_swap_does_not_depend_on_pending_teammate_card() -> None:
     assert joker_action.card_id == two
 
 
-def test_swap_policy_is_explicit_and_validated() -> None:
-    advanced = ImperfectInformationMonteCarloAgent(seed=1)
-    heuristic = ImperfectInformationMonteCarloAgent(seed=1, swap_policy="heuristic")
-
-    assert advanced.swap_policy == "advanced_heuristic"
-    assert heuristic.swap_policy == "heuristic"
-    with pytest.raises(ValueError, match="swap_policy"):
-        ImperfectInformationMonteCarloAgent(seed=1, swap_policy="unknown")
+def test_swap_policy_cannot_be_overridden() -> None:
+    with pytest.raises(TypeError, match="swap_policy"):
+        ImperfectInformationMonteCarloAgent(seed=1, swap_policy="heuristic")

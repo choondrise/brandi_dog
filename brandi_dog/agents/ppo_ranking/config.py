@@ -70,8 +70,6 @@ class PPOTrainingConfig:
     target_mix: OpponentMix = field(
         default_factory=lambda: OpponentMix(advanced=0.90, ranking=0.0, variants=0.0, snapshots=0.10)
     )
-    swap_policy: str = "heuristic"
-
     checkpoint_every_games: int = 5_000
     snapshot_every_games: int = 10_000
     evaluation_every_games: int = 5_000
@@ -105,8 +103,6 @@ class PPOTrainingConfig:
             raise ValueError("min_learning_rate_ratio must be between 0 and 1")
         if not 0.0 <= self.warmup_end_fraction < self.target_phase_start_fraction <= 1.0:
             raise ValueError("Opponent phase boundaries are invalid")
-        if self.swap_policy not in {"heuristic", "advanced"}:
-            raise ValueError("swap_policy must be 'heuristic' or 'advanced'")
         if self.encoder != "v2":
             raise ValueError("The PPO trainer currently requires the V2 encoder")
         for name, mix in (

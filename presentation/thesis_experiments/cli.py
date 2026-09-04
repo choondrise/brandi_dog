@@ -15,6 +15,7 @@ os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "brandi-
 
 from .agents import required_artifacts
 from .analysis import aggregate_all, aggregate_suite, generate_figures
+from .migrations import prepare_paired_ppo_ablation
 from .runner import run_suite, suite_tasks, tasks_for_shard
 from .storage import DEFAULT_OUTPUT_ROOT, completed_task_ids, read_jsonl, suite_directory
 from .suites import SUITE_NAMES, build_suite
@@ -50,6 +51,12 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--smoke", action="store_true")
     status.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
     _add_shard_arguments(status)
+
+    prepare_ppo = subparsers.add_parser(
+        "prepare-ppo-ablation",
+        help="Safely extend a legacy one-cell PPO ablation with the paired PPO cell.",
+    )
+    prepare_ppo.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
 
     aggregate = subparsers.add_parser("aggregate", help="Build summary CSV files and figures.")
     _add_suite_argument(aggregate)
@@ -88,6 +95,14 @@ def main(argv: list[str] | None = None) -> int:
             args.output_root.resolve(),
             args.shard_count,
             args.shard_index,
+        )
+        return 0
+    if args.command == "prepare-ppo-ablation":
+        result = prepare_paired_ppo_ablation(args.output_root.resolve())
+        print(
+            f"PPO ablation {result['status']}: preserved={result['preserved_results']} "
+            f"pending={result['pending_games']} target={result['target_games']} "
+            f"directory={result['directory']}"
         )
         return 0
     if args.command == "aggregate":

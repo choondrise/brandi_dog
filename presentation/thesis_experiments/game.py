@@ -149,7 +149,10 @@ def _assignment(task: GameTask) -> dict[str, Any]:
 
 
 def _build_agents(task: GameTask, assignment: dict[str, Any]) -> dict[PlayerId, object]:
-    if task.suite_name.startswith("ppo-ablation") and task.cell.cell_id == "ranking_vs_heuristic":
+    if task.suite_name.startswith("ppo-ablation") and task.cell.cell_id in {
+        "ranking_vs_heuristic",
+        "ppo_vs_heuristic",
+    }:
         return _build_ppo_paired_agents(task, assignment)
     return {
         player: build_agent(spec, _agent_seed(task.game_seed, player))
@@ -162,10 +165,11 @@ def _build_ppo_paired_agents(task: GameTask, assignment: dict[str, Any]) -> dict
     x_players = [player for player in assignment["agents_by_player"] if team_of(player) == side_x]
     y_players = [player for player in assignment["agents_by_player"] if team_of(player) != side_x]
     x_specs = [assignment["agents_by_player"][player] for player in x_players]
-    if any(spec.kind != "ranking" for spec in x_specs):
-        raise ValueError("The PPO ablation pairing requires a supervised ranking team")
+    policy_kinds = {spec.kind for spec in x_specs}
+    if len(policy_kinds) != 1 or not policy_kinds <= {"ranking", "ppo"}:
+        raise ValueError("The PPO ablation pairing requires a homogeneous ranking or PPO team")
 
-    # Match SharedPolicyRuntime.reset from the original 2,000-game PPO evaluator.
+    # Both ablation cells use the same shared-policy and per-game RNG schedule.
     shared = build_agent(x_specs[0], task.root_seed)
     for offset, target in enumerate(
         (shared, getattr(shared, "fallback_agent", None), getattr(shared, "candidate_agent", None))

@@ -22,10 +22,7 @@ def initialize_suite(output_root: Path, suite: ExperimentSuite) -> Path:
     directory = suite_directory(output_root, suite.name)
     directory.mkdir(parents=True, exist_ok=True)
     manifest_path = directory / "manifest.json"
-    payload = suite.to_dict()
-    payload["schema_version"] = MANIFEST_SCHEMA_VERSION
-    payload["provenance"] = experiment_provenance()
-    payload["manifest_sha256"] = manifest_hash(payload)
+    payload = manifest_payload(suite)
     if manifest_path.exists():
         existing = json.loads(manifest_path.read_text(encoding="utf-8"))
         if existing.get("manifest_sha256") != payload["manifest_sha256"]:
@@ -34,8 +31,16 @@ def initialize_suite(output_root: Path, suite: ExperimentSuite) -> Path:
                 "Use a different output root instead of mixing configurations."
             )
     else:
-        _atomic_json_write(manifest_path, payload)
+        atomic_json_write(manifest_path, payload)
     return directory
+
+
+def manifest_payload(suite: ExperimentSuite) -> dict[str, Any]:
+    payload = suite.to_dict()
+    payload["schema_version"] = MANIFEST_SCHEMA_VERSION
+    payload["provenance"] = experiment_provenance()
+    payload["manifest_sha256"] = manifest_hash(payload)
+    return payload
 
 
 def manifest_hash(payload: dict[str, Any]) -> str:
@@ -103,7 +108,7 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _atomic_json_write(path: Path, payload: dict[str, Any]) -> None:
+def atomic_json_write(path: Path, payload: dict[str, Any]) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     temporary.replace(path)

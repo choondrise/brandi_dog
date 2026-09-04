@@ -90,5 +90,13 @@ brandi_dog/simulations/data/
 /presentation/*
 !/presentation/__init__.py
 !/presentation/requirements-evaluation.txt
+!/presentation/requirements-analysis.txt
 !/presentation/REMOTE_EVALUATION.md
 !/presentation/thesis_experiments/
+!/presentation/tests/
+!/presentation/tests/__init__.py
+!/presentation/tests/test_thesis_experiments.py
+/presentation/tests/test_evaluation_grid.py
+
+# Thesis experiment outputs created with an accidental repository-root output path
+/ppo-ablation/

@@ -81,7 +81,7 @@ def build_suite(name: str, smoke: bool = False) -> ExperimentSuite:
 
 
 def _ppo_ablation() -> ExperimentSuite:
-    cell = ExperimentCell(
+    supervised = ExperimentCell(
         cell_id="ranking_vs_heuristic",
         label="Nadzirani model protiv heurističkog agenta",
         team_x=team(RANKING, RANKING, "Nadzirani + nadzirani"),
@@ -91,11 +91,32 @@ def _ppo_ablation() -> ExperimentSuite:
         seed_offset=20_000_000,
         tags={"family": "ppo_ablation"},
     )
+    ppo = ExperimentCell(
+        cell_id="ppo_vs_heuristic",
+        label="PPO model protiv heurističkog agenta",
+        team_x=team(PPO, PPO, "PPO + PPO"),
+        team_y=team(HEURISTIC, HEURISTIC, "Heuristički + heuristički"),
+        games=2_000,
+        # Match the supervised cell exactly so outcomes can be paired by seed.
+        seed_offset=20_000_000,
+        tags={"family": "ppo_ablation"},
+    )
     return ExperimentSuite(
         name="ppo-ablation",
-        description="Independent-test comparison of the supervised and PPO policies.",
+        description="Paired comparison of the supervised and PPO policies against the heuristic agent.",
         root_seed=1,
-        cells=(cell,),
+        cells=(supervised, ppo),
+    )
+
+
+def legacy_ppo_ablation_suite() -> ExperimentSuite:
+    """Return the exact one-cell design used before the paired rework extension."""
+    current = _ppo_ablation()
+    return ExperimentSuite(
+        name=current.name,
+        description="Independent-test comparison of the supervised and PPO policies.",
+        root_seed=current.root_seed,
+        cells=(current.cells[0],),
     )
 
 

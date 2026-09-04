@@ -65,8 +65,11 @@ def aggregate_suite(suite_name: str, output_root: Path = DEFAULT_OUTPUT_ROOT) ->
     if suite_name == "main-agents":
         ratings = _main_ratings(rows)
         write_csv(directory / "bradley_terry.csv", ratings)
+        write_csv(directory / "pairwise_tests.csv", _main_pairwise_tests(rows))
     elif suite_name == "ppo-ablation":
         write_csv(directory / "paired_ablation.csv", _ppo_ablation_test(rows))
+        write_csv(directory / "paired_outcomes.csv", _ppo_ablation_outcomes(rows))
+        write_csv(directory / "paired_secondary_metrics.csv", _ppo_ablation_secondary_metrics(rows))
     elif suite_name == "mixed-teams":
         write_csv(directory / "pairwise_tests.csv", _mixed_pairwise_tests(rows))
         write_csv(directory / "composition_summary.csv", _mixed_composition_summary(rows))
@@ -77,8 +80,13 @@ def aggregate_suite(suite_name: str, output_root: Path = DEFAULT_OUTPUT_ROOT) ->
         write_csv(directory / "homogeneous_replication.csv", _mixed_homogeneous_replication(rows, output_root))
     elif suite_name == "mc-rollout-policy":
         write_csv(directory / "paired_tests.csv", _mc_policy_tests(rows))
+        write_csv(directory / "pooled_summary.csv", _mc_policy_pooled_summary(rows))
+        write_csv(directory / "pooled_paired_tests.csv", _mc_policy_pooled_tests(rows))
     elif suite_name == "mc-budget":
         write_csv(directory / "paired_tests.csv", _mc_budget_tests(rows))
+        write_csv(directory / "omnibus_test.csv", _mc_budget_omnibus_test(rows))
+    elif suite_name == "mc-latency":
+        write_csv(directory / "latency_scaling.csv", _mc_latency_scaling(summaries))
     return summaries
 
 
@@ -274,12 +282,31 @@ def generate_figures(
         ) * 100.0
         _heatmap(pivot, "Pretpostavka rollout politike", "Stvarni protivnik", "Monte Carlo: politika simulacije", "mc_rollout_policy_heatmap")
 
-    budget = _summary_frame(output_root, "mc-budget") if "mc-budget" in selected else pd.DataFrame()
-    if _summary_is_complete(budget):
+    needs_mc_budget_figures = bool({"mc-budget", "mc-latency"} & selected)
+    budget = (
+        _summary_frame(output_root, "mc-budget")
+        if needs_mc_budget_figures
+        else pd.DataFrame()
+    )
+    if "mc-budget" in selected and _summary_is_complete(budget):
         pivot = budget.pivot(index="top_k", columns="rollouts_per_action", values="win_rate") * 100.0
-        _heatmap(pivot, "top_k", "Broj simulacija po akciji", "Osjetljivost Monte Carlo pretraživanja", "mc_budget_heatmap")
+        _heatmap(
+            pivot,
+            "top_k",
+            "Broj simulacija po akciji",
+            "Osjetljivost Monte Carlo pretraživanja",
+            "mc_budget_heatmap",
+            vmin=30.0,
+            vmax=65.0,
+        )
 
-    latency = _summary_frame(output_root, "mc-latency") if "mc-latency" in selected else pd.DataFrame()
+    latency = (
+        _summary_frame(output_root, "mc-latency")
+        if needs_mc_budget_figures
+        else pd.DataFrame()
+    )
+    if "mc-latency" in selected and _summary_is_complete(latency):
+        _mc_latency_profile(latency)
     if _summary_is_complete(budget) and _summary_is_complete(latency):
         joined = budget.merge(latency, on=["top_k", "rollouts_per_action"], suffixes=("_quality", "_latency"))
         fig, ax = plt.subplots(figsize=(7.5, 5.2))
@@ -288,6 +315,20 @@ def generate_figures(
             (joined["win_rate_quality"] * 100.0).to_numpy(),
             color="#245f9e",
         )
+        default = joined[
+            (joined["top_k"] == 3)
+            & (joined["rollouts_per_action"] == 2)
+        ]
+        if not default.empty:
+            ax.scatter(
+                default["team_x_mc_mean_decision_ms_latency"].to_numpy(),
+                (default["win_rate_quality"] * 100.0).to_numpy(),
+                color="#165b3a",
+                marker="D",
+                s=58,
+                label="Zadana konfiguracija 3/2",
+                zorder=3,
+            )
         for _, row in joined.iterrows():
             ax.annotate(
                 f"{int(row['top_k'])}/{int(row['rollouts_per_action'])}",
@@ -299,6 +340,8 @@ def generate_figures(
         ax.set_xlabel("Prosječno vrijeme odluke (ms)")
         ax.set_ylabel("Stopa pobjeda (%)")
         ax.set_title("Odnos brzine i kvalitete Monte Carlo odluka")
+        if not default.empty:
+            ax.legend(loc="lower right")
         _save_figure(fig, "mc_speed_quality")
 
     if "ppo-ablation" in selected:
@@ -394,33 +437,62 @@ def _main_ratings(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return bradley_terry_ratings(matches)
 
 
+def _main_pairwise_tests(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from scipy.stats import binomtest
+
+    tests = []
+    for cell in build_suite("main-agents").cells:
+        if cell.tags.get("family") != "main_pairwise":
+            continue
+        games = [
+            row
+            for row in rows
+            if row["cell_id"] == cell.cell_id and not bool(row["capped"]) and row["x_won"] is not None
+        ]
+        wins = sum(bool(row["x_won"]) for row in games)
+        low, high = wilson_interval(wins, len(games))
+        tests.append(
+            {
+                "cell_id": cell.cell_id,
+                "agent_x": cell.tags["agent_x"],
+                "agent_y": cell.tags["agent_y"],
+                "games": len(games),
+                "wins": wins,
+                "losses": len(games) - wins,
+                "win_rate": wins / len(games) if games else 0.0,
+                "ci95_low": low,
+                "ci95_high": high,
+                "binomial_p_value": float(binomtest(wins, len(games), 0.5).pvalue) if games else 1.0,
+            }
+        )
+    adjusted = holm_adjust([float(row["binomial_p_value"]) for row in tests])
+    for row, value in zip(tests, adjusted):
+        row["holm_adjusted_p_value"] = value
+    return tests
+
+
 def _ppo_ablation_test(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not rows:
         return []
-    clean_games = _read_csv(clean_ppo_artifacts()["games"])
-    ppo_rows = [
-        row
-        for row in clean_games
-        if row["phase"] == "final_evaluation"
-        and row["policy"] == "final_actor"
-        and row["opponent"] == "advanced"
-        and not _bool(row["capped"])
-    ]
-    ppo = {int(row["seed"]): _bool(row["won"]) for row in ppo_rows}
-    supervised = {
-        int(row["seed"]): bool(row["x_won"])
-        for row in rows
-        if not row["capped"] and row["x_won"] is not None
-    }
+    pairs, supervised_rows, ppo_rows = _ppo_ablation_pairs(rows)
+    supervised = {index: bool(supervised_row["x_won"]) for index, supervised_row, _ in pairs}
+    ppo = {index: bool(ppo_row["x_won"]) for index, _, ppo_row in pairs}
     paired = paired_win_difference(ppo, supervised, seed=2026)
     exact = mcnemar_exact(ppo, supervised)
     common = set(ppo).intersection(supervised)
-    ppo_wins = sum(ppo[seed] for seed in common)
-    supervised_wins = sum(supervised[seed] for seed in common)
+    ppo_wins = sum(ppo[index] for index in common)
+    supervised_wins = sum(supervised[index] for index in common)
+    both_won = sum(ppo[index] and supervised[index] for index in common)
+    both_lost = sum(not ppo[index] and not supervised[index] for index in common)
+    planned_pairs = build_suite("ppo-ablation").cells[0].games
     return [
         {
             "comparison": "PPO - nadzirani model, protiv naprednog heurističkog agenta",
+            "planned_pairs": planned_pairs,
+            "supervised_completed_games": len(supervised_rows),
+            "ppo_completed_games": len(ppo_rows),
             "paired_games": len(common),
+            "complete": len(common) == planned_pairs,
             "ppo_wins": ppo_wins,
             "ppo_win_rate": ppo_wins / len(common) if common else 0.0,
             "supervised_wins": supervised_wins,
@@ -430,9 +502,121 @@ def _ppo_ablation_test(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "difference_ci95_high": paired["ci95_high"],
             "ppo_only_wins": exact["left_only_wins"],
             "supervised_only_wins": exact["right_only_wins"],
+            "both_won": both_won,
+            "both_lost": both_lost,
+            "changed_outcomes": exact["left_only_wins"] + exact["right_only_wins"],
             "mcnemar_p_value": exact["p_value"],
         }
     ]
+
+
+def _ppo_ablation_outcomes(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    pairs, _, _ = _ppo_ablation_pairs(rows)
+    outcomes = []
+    for game_index, supervised_row, ppo_row in pairs:
+        supervised_won = bool(supervised_row["x_won"])
+        ppo_won = bool(ppo_row["x_won"])
+        if ppo_won and not supervised_won:
+            change = "ppo_gain"
+        elif supervised_won and not ppo_won:
+            change = "ppo_loss"
+        elif ppo_won:
+            change = "both_win"
+        else:
+            change = "both_loss"
+        outcomes.append(
+            {
+                "game_index": game_index,
+                "seed": supervised_row["seed"],
+                "team_x_side": supervised_row["team_x_side"],
+                "team_x_order_reversed": supervised_row["team_x_order_reversed"],
+                "supervised_won": supervised_won,
+                "ppo_won": ppo_won,
+                "outcome_changed": supervised_won != ppo_won,
+                "change": change,
+                "supervised_game_length": supervised_row["turns"],
+                "ppo_game_length": ppo_row["turns"],
+            }
+        )
+    return outcomes
+
+
+def _ppo_ablation_secondary_metrics(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    pairs, _, _ = _ppo_ablation_pairs(rows)
+    if not pairs:
+        return []
+    metrics = (
+        ("average_game_length", "Prosječna duljina partije", lambda row: float(row["turns"])),
+        ("captures", "Hvatanja protivničkih figura", lambda row: float(row["team_x"]["captures"])),
+        ("discards", "Odbačene ruke", lambda row: float(row["team_x"]["discards"])),
+        (
+            "average_safe_pawns",
+            "Prosječne figure u završnom području",
+            lambda row: float(row["team_x"]["average_safe_pawns"]),
+        ),
+        ("safe_entries", "Ulasci u završno područje", lambda row: float(row["team_x"]["safe_entries"])),
+    )
+    results = []
+    for metric_id, label, value in metrics:
+        supervised_values = [value(supervised_row) for _, supervised_row, _ in pairs]
+        ppo_values = [value(ppo_row) for _, _, ppo_row in pairs]
+        differences = [ppo - supervised for ppo, supervised in zip(ppo_values, supervised_values)]
+        low, high = bootstrap_mean_interval(differences, samples=10_000, seed=2026)
+        results.append(
+            {
+                "metric": metric_id,
+                "label": label,
+                "paired_games": len(pairs),
+                "supervised_mean": _mean(supervised_values),
+                "ppo_mean": _mean(ppo_values),
+                "paired_difference": _mean(differences),
+                "difference_bootstrap_ci95_low": low,
+                "difference_bootstrap_ci95_high": high,
+            }
+        )
+    return results
+
+
+def _ppo_ablation_pairs(
+    rows: list[dict[str, Any]],
+) -> tuple[
+    list[tuple[int, dict[str, Any], dict[str, Any]]],
+    dict[int, dict[str, Any]],
+    dict[int, dict[str, Any]],
+]:
+    by_cell: dict[str, dict[int, dict[str, Any]]] = {
+        "ranking_vs_heuristic": {},
+        "ppo_vs_heuristic": {},
+    }
+    for row in rows:
+        cell_id = str(row.get("cell_id", ""))
+        if cell_id not in by_cell:
+            raise ValueError(f"Unexpected PPO ablation cell {cell_id!r}")
+        if bool(row.get("capped")) or row.get("x_won") is None:
+            continue
+        game_index = int(row["game_index"])
+        if game_index in by_cell[cell_id]:
+            raise ValueError(f"Duplicate {cell_id} PPO ablation game index {game_index}")
+        by_cell[cell_id][game_index] = row
+
+    supervised = by_cell["ranking_vs_heuristic"]
+    ppo = by_cell["ppo_vs_heuristic"]
+    pairs = []
+    for game_index in sorted(set(supervised).intersection(ppo)):
+        supervised_row = supervised[game_index]
+        ppo_row = ppo[game_index]
+        for key in ("seed", "team_x_side", "team_x_order_reversed", "team_y_order_reversed"):
+            if supervised_row.get(key) != ppo_row.get(key):
+                raise ValueError(
+                    f"PPO ablation pair {game_index} differs in {key}: "
+                    f"{supervised_row.get(key)!r} != {ppo_row.get(key)!r}"
+                )
+        pairs.append((game_index, supervised_row, ppo_row))
+    return pairs, supervised, ppo
 
 
 def _mixed_team_records(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -795,6 +979,9 @@ def _mixed_homogeneous_replication(
                 "two_proportion_p_value": math.erfc(abs(z_score) / math.sqrt(2.0)),
             }
         )
+    adjusted = holm_adjust([float(row["two_proportion_p_value"]) for row in replication])
+    for row, value in zip(replication, adjusted):
+        row["holm_adjusted_p_value"] = value
     return replication
 
 
@@ -819,6 +1006,90 @@ def _mc_policy_tests(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return tests
 
 
+def _mc_policy_pooled_summary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    summaries = []
+    for policy in ("random", "advanced_heuristic", "ppo"):
+        games = [
+            row
+            for row in rows
+            if row["tags"]["rollout_policy"] == policy
+            and row["tags"]["actual_opponent"] in {"heuristic", "ppo"}
+            and not bool(row["capped"])
+            and row["x_won"] is not None
+        ]
+        wins = sum(bool(row["x_won"]) for row in games)
+        low, high = wilson_interval(wins, len(games))
+        mc_agents = [
+            agent
+            for game in games
+            for agent in game.get("agents", {}).values()
+            if agent.get("team_role") == "x" and agent.get("kind") == "monte_carlo"
+        ]
+        decisions = sum(int(agent.get("play_decisions", 0)) for agent in mc_agents)
+        seconds = sum(float(agent.get("play_seconds", 0.0)) for agent in mc_agents)
+        summaries.append(
+            {
+                "rollout_policy": policy,
+                "opponents": "heuristic+ppo",
+                "games": len(games),
+                "wins": wins,
+                "losses": len(games) - wins,
+                "win_rate": wins / len(games) if games else 0.0,
+                "ci95_low": low,
+                "ci95_high": high,
+                "mc_play_decisions": decisions,
+                "mc_mean_decision_ms": 1_000.0 * seconds / max(1, decisions),
+            }
+        )
+    return summaries
+
+
+def _mc_policy_pooled_tests(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    outcomes = {
+        (str(row["tags"]["rollout_policy"]), str(row["tags"]["actual_opponent"]), int(row["game_index"])): bool(
+            row["x_won"]
+        )
+        for row in rows
+        if row["tags"]["actual_opponent"] in {"heuristic", "ppo"}
+        and not bool(row["capped"])
+        and row["x_won"] is not None
+    }
+
+    def policy_outcomes(policy: str) -> dict[tuple[str, int], bool]:
+        return {
+            (opponent, game_index): won
+            for (row_policy, opponent, game_index), won in outcomes.items()
+            if row_policy == policy
+        }
+
+    comparisons = (
+        ("random", "advanced_heuristic"),
+        ("ppo", "advanced_heuristic"),
+        ("ppo", "random"),
+    )
+    tests = []
+    for candidate, reference in comparisons:
+        candidate_outcomes = policy_outcomes(candidate)
+        reference_outcomes = policy_outcomes(reference)
+        paired = paired_win_difference(candidate_outcomes, reference_outcomes, seed=20260725)
+        exact = mcnemar_exact(candidate_outcomes, reference_outcomes)
+        tests.append(
+            {
+                "candidate_policy": candidate,
+                "reference_policy": reference,
+                "paired_games": paired["pairs"],
+                "paired_win_rate_difference": paired["difference"],
+                "difference_ci95_low": paired["ci95_low"],
+                "difference_ci95_high": paired["ci95_high"],
+                "candidate_only_wins": exact["left_only_wins"],
+                "reference_only_wins": exact["right_only_wins"],
+                "mcnemar_p_value": exact["p_value"],
+            }
+        )
+    _add_holm_values(tests)
+    return tests
+
+
 def _mc_budget_tests(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not rows:
         return []
@@ -831,6 +1102,134 @@ def _mc_budget_tests(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         tests.append(result)
     _add_holm_values(tests)
     return tests
+
+
+def _mc_budget_omnibus_test(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from scipy.stats import chi2, spearmanr
+
+    completed = [
+        row
+        for row in rows
+        if not bool(row["capped"]) and row["x_won"] is not None
+    ]
+    cell_ids = sorted({str(row["cell_id"]) for row in completed})
+    outcomes_by_seed: dict[int, dict[str, int]] = defaultdict(dict)
+    for row in completed:
+        outcomes_by_seed[int(row["seed"])][str(row["cell_id"])] = int(bool(row["x_won"]))
+    paired_outcomes = [
+        [outcomes_by_seed[seed][cell_id] for cell_id in cell_ids]
+        for seed in sorted(outcomes_by_seed)
+        if all(cell_id in outcomes_by_seed[seed] for cell_id in cell_ids)
+    ]
+    if len(cell_ids) < 2 or not paired_outcomes:
+        return []
+
+    treatment_totals = [
+        sum(outcomes[index] for outcomes in paired_outcomes)
+        for index in range(len(cell_ids))
+    ]
+    block_totals = [sum(outcomes) for outcomes in paired_outcomes]
+    treatments = len(cell_ids)
+    grand_total = sum(treatment_totals)
+    work_units_by_cell = {
+        str(row["cell_id"]): (
+            float(row["tags"]["top_k"])
+            * float(row["tags"]["rollouts_per_action"])
+        )
+        for row in completed
+    }
+    rank_correlation, rank_p_value = spearmanr(
+        [work_units_by_cell[cell_id] for cell_id in cell_ids],
+        [total / len(paired_outcomes) for total in treatment_totals],
+    )
+    denominator = treatments * grand_total - sum(total * total for total in block_totals)
+    if denominator <= 0:
+        statistic = 0.0
+        p_value = 1.0
+    else:
+        numerator = (treatments - 1) * (
+            treatments * sum(total * total for total in treatment_totals)
+            - grand_total * grand_total
+        )
+        statistic = numerator / denominator
+        p_value = float(chi2.sf(statistic, treatments - 1))
+    return [
+        {
+            "test": "Cochran Q",
+            "paired_seeds": len(paired_outcomes),
+            "configurations": treatments,
+            "statistic": statistic,
+            "degrees_of_freedom": treatments - 1,
+            "p_value": p_value,
+            "budget_win_rate_spearman_rho": float(rank_correlation),
+            "budget_win_rate_spearman_p_value": float(rank_p_value),
+        }
+    ]
+
+
+def _mc_latency_scaling(summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from scipy.stats import spearmanr
+
+    complete = [
+        row
+        for row in summaries
+        if int(row.get("games", 0)) >= int(row.get("planned_games", 0))
+    ]
+    if len(complete) < 2:
+        return []
+    work_units = [
+        float(row["top_k"]) * float(row["rollouts_per_action"])
+        for row in complete
+    ]
+    total_decisions = sum(int(row["team_x_mc_play_decisions"]) for row in complete)
+    metrics = (
+        ("mean_decision_ms", "team_x_mc_mean_decision_ms"),
+        ("median_decision_ms", "team_x_mc_latency_p50_ms"),
+        ("p95_decision_ms", "team_x_mc_latency_p95_ms"),
+    )
+    results = []
+    for metric_name, column in metrics:
+        values = [float(row[column]) for row in complete]
+        slope, intercept, r_squared = _simple_linear_fit(work_units, values)
+        rank_correlation, rank_p_value = spearmanr(work_units, values)
+        results.append(
+            {
+                "metric": metric_name,
+                "configurations": len(complete),
+                "mc_decisions": total_decisions,
+                "work_unit_definition": "top_k * rollouts_per_action",
+                "linear_intercept_ms": intercept,
+                "linear_slope_ms_per_work_unit": slope,
+                "linear_r_squared": r_squared,
+                "spearman_rho": float(rank_correlation),
+                "spearman_p_value": float(rank_p_value),
+            }
+        )
+    return results
+
+
+def _simple_linear_fit(x_values: list[float], y_values: list[float]) -> tuple[float, float, float]:
+    x_mean = mean(x_values)
+    y_mean = mean(y_values)
+    denominator = sum((value - x_mean) ** 2 for value in x_values)
+    slope = (
+        sum(
+            (x_value - x_mean) * (y_value - y_mean)
+            for x_value, y_value in zip(x_values, y_values)
+        )
+        / denominator
+        if denominator
+        else 0.0
+    )
+    intercept = y_mean - slope * x_mean
+    predictions = [intercept + slope * value for value in x_values]
+    residual_sum = sum(
+        (actual - prediction) ** 2
+        for actual, prediction in zip(y_values, predictions)
+    )
+    total_sum = sum((value - y_mean) ** 2 for value in y_values)
+    r_squared = 1.0 - residual_sum / total_sum if total_sum else 1.0
+    return slope, intercept, r_squared
 
 
 def _paired_result(
@@ -1077,12 +1476,78 @@ def _mixed_team_figures(output_root: Path, mixed) -> None:
     _save_figure(fig, "mixed_team_order_effect")
 
 
-def _heatmap(data, ylabel: str, xlabel: str, title: str, filename: str) -> None:
+def _mc_latency_profile(frame) -> None:
+    import matplotlib.pyplot as plt
+
+    ordered = frame.assign(
+        work_units=frame["top_k"] * frame["rollouts_per_action"],
+        configuration=(
+            frame["top_k"].astype(int).astype(str)
+            + "/"
+            + frame["rollouts_per_action"].astype(int).astype(str)
+        ),
+    ).sort_values(["work_units", "top_k", "rollouts_per_action"])
+    positions = range(len(ordered))
+
+    fig, ax = plt.subplots(figsize=(9.2, 5.4))
+    ax.plot(
+        positions,
+        ordered["team_x_mc_latency_p50_ms"].to_numpy(),
+        marker="o",
+        linewidth=1.8,
+        color="#165b3a",
+        label="Medijan",
+    )
+    ax.plot(
+        positions,
+        ordered["team_x_mc_mean_decision_ms"].to_numpy(),
+        marker="s",
+        linewidth=1.5,
+        color="#245f9e",
+        label="Aritmetička sredina",
+    )
+    ax.plot(
+        positions,
+        ordered["team_x_mc_latency_p95_ms"].to_numpy(),
+        marker="^",
+        linewidth=1.5,
+        color="#b32822",
+        label="95. percentil",
+    )
+    ax.set_yscale("log")
+    ax.set_xticks(list(positions), ordered["configuration"].to_list())
+    ax.set_xlabel("Konfiguracija top_k / broj rolloutova")
+    ax.set_ylabel("Vrijeme Monte Carlo odluke (ms, logaritamska skala)")
+    ax.set_title("Raspodjela vremena odlučivanja prema proračunskom budžetu")
+    ax.grid(axis="x", visible=False)
+    ax.legend()
+    _save_figure(fig, "mc_latency_profile")
+
+
+def _heatmap(
+    data,
+    ylabel: str,
+    xlabel: str,
+    title: str,
+    filename: str,
+    *,
+    vmin: float = 0.0,
+    vmax: float = 100.0,
+) -> None:
     import matplotlib.pyplot as plt
     import seaborn as sns
 
     fig, ax = plt.subplots(figsize=(8.2, 5.6))
-    sns.heatmap(data, annot=True, fmt=".1f", cmap="RdYlGn", vmin=0, vmax=100, center=50, ax=ax)
+    sns.heatmap(
+        data,
+        annot=True,
+        fmt=".1f",
+        cmap="RdYlGn",
+        vmin=vmin,
+        vmax=vmax,
+        center=50,
+        ax=ax,
+    )
     ax.set_ylabel(ylabel)
     ax.set_xlabel(xlabel)
     ax.set_title(title)
@@ -1164,6 +1629,8 @@ def _ppo_ablation_figure(output_root: Path) -> None:
     if frame.empty or int(frame.iloc[0]["paired_games"]) == 0:
         return
     row = frame.iloc[0]
+    if int(row["paired_games"]) != int(row["planned_pairs"]):
+        return
     labels = ["Nadzirani model", "Nadzirani model + PPO"]
     values = [row["supervised_win_rate"] * 100.0, row["ppo_win_rate"] * 100.0]
     intervals = [wilson_interval(int(row["supervised_wins"]), int(row["paired_games"])),

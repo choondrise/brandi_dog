@@ -44,6 +44,55 @@ python -m presentation.thesis_experiments run \
   --output-root /tmp/brandi-thesis-smoke
 ```
 
+## Complete the paired PPO ablation
+
+The rework PPO ablation contains two 2,000-game cells with identical seeds,
+side assignments, and seat rotations. If the output directory already contains
+the completed legacy `ranking_vs_heuristic` cell, upgrade its manifest once:
+
+```bash
+OUTPUT_ROOT=presentation/data/experiments-rework
+
+python -m presentation.thesis_experiments prepare-ppo-ablation \
+  --output-root "$OUTPUT_ROOT"
+
+python -m presentation.thesis_experiments status \
+  --suite ppo-ablation \
+  --output-root "$OUTPUT_ROOT"
+```
+
+The preparation command validates the legacy manifest, engine/agent and model
+hashes, task IDs, seeds, sides, and seat rotations before preserving the old
+manifest as `manifest.before-paired-ablation.json`. Expected status after the
+migration is `completed=2000/4000`, `pending=2000`, and `errors=0`. Do not
+continue if those counts differ.
+
+Run or resume only the missing PPO cell with:
+
+```bash
+python -m presentation.thesis_experiments run \
+  --suite ppo-ablation \
+  --workers 4 \
+  --output-root "$OUTPUT_ROOT"
+```
+
+After status reaches `completed=4000/4000`, generate the paired bootstrap,
+exact McNemar test, secondary metric differences, and figure:
+
+```bash
+python -m pip install -r presentation/requirements-analysis.txt
+
+python -m presentation.thesis_experiments aggregate \
+  --suite ppo-ablation \
+  --output-root "$OUTPUT_ROOT"
+```
+
+The paired outputs are `paired_ablation.csv`, `paired_outcomes.csv`, and
+`paired_secondary_metrics.csv` under the suite directory. If this is run on a
+different machine, transfer the existing legacy `ppo-ablation` directory to
+that machine before preparation; otherwise a fresh run correctly schedules all
+4,000 games.
+
 ## Recommended: assign whole suites
 
 Whole-suite assignment avoids overlapping tasks and is the simplest workflow.

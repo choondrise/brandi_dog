@@ -580,6 +580,11 @@ label {
   gap: 12px;
 }
 
+body:has(.game),
+.game {
+  background: #fff;
+}
+
 .seat-pill {
   display: inline-grid;
   min-width: 48px;

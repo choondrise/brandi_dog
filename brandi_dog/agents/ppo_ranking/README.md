@@ -3,7 +3,8 @@
 This package fine-tunes the existing V2 supervised ranking policy without
 changing the engine, legal-action generation, state/action encoder, or deployed
 model architecture. The actor checkpoint remains compatible with
-`DeepLearningAgent`.
+`DeepLearningAgent`. See the [agent guide](../README.md) for how ranking actors
+fit into the game and thesis evaluation.
 
 ## Algorithm
 
@@ -54,7 +55,7 @@ V2 ranking model was trained only for play-loop decisions.
 ```bash
 python -m brandi_dog.agents.ppo_ranking.train \
   --initial-model-path data/datasets/imitation_v2/ranking_model_v2.pt \
-  --output-dir runs/ppo_ranking_v2_seed1 \
+  --output-dir runs/ppo_ranking_v2_reproduction \
   --total-games 150000 \
   --games-per-batch 128 \
   --rollout-workers 1 \
@@ -90,9 +91,9 @@ python -m brandi_dog.agents.ppo_ranking.train \
 ```bash
 python -m brandi_dog.agents.ppo_ranking.train \
   --initial-model-path data/datasets/imitation_v2/ranking_model_v2.pt \
-  --output-dir runs/ppo_ranking_v2_seed1 \
+  --output-dir runs/ppo_ranking_v2_reproduction \
   --total-games 150000 \
-  --resume runs/ppo_ranking_v2_seed1/checkpoints/trainer_periodic_latest.pt
+  --resume runs/ppo_ranking_v2_reproduction/checkpoints/trainer_periodic_latest.pt
 ```
 
 Keep model, output, schedule, and optimizer arguments identical when resuming.
@@ -115,7 +116,7 @@ Generate a thesis-ready learning curve with:
 
 ```bash
 python -m brandi_dog.agents.ppo_ranking.plot_training \
-  runs/ppo_ranking_v2_seed1
+  runs/ppo_ranking_v2_reproduction
 ```
 
 The graph uses held-out greedy evaluation, not noisy exploratory training wins.

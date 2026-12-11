@@ -1,6 +1,6 @@
 # Brandi Dog Online Frontend
 
-Mobile-first Vite frontend for the FastAPI backend in `../backend`.
+Mobile-first TypeScript and Vite client for the [FastAPI backend](../backend/README.md). It renders the lobby, board, hand, and interactive tutorial. The client previews moves and sends the selected action to the server, which applies the game rules and streams session updates over WebSocket.
 
 ## Run
 
@@ -10,7 +10,7 @@ npm install
 npm run dev
 ```
 
-Open the printed Vite URL. By default the frontend calls `http://<current-host>:8000`.
+Open the printed Vite URL. By default the frontend connects to port `8000` on the current hostname using the page's protocol.
 
 To point at another backend:
 
@@ -18,13 +18,11 @@ To point at another backend:
 VITE_API_BASE=http://localhost:8000 npm run dev
 ```
 
-## Card Images
+The WebSocket URL is derived from the same API base. Run `npm run build` to generate `dist/`.
 
-Put card images in:
+## Browser assets
 
-```text
-frontend/public/cards/
-```
+Card images are served from [`public/cards/`](public/cards). Filenames use the suit letter followed by the rank:
 
 Expected filenames are:
 
@@ -38,6 +36,4 @@ joker.png
 
 If an image is missing, the UI falls back to the card label.
 
-## Mobile Wrapping
-
-This app is intentionally a static Vite/PWA-style frontend. When the web version is stable, it can be wrapped with Capacitor for iOS/Android while keeping the FastAPI backend as the network service.
+Sound effects are in [`public/sounds/`](public/sounds). The browser app manifest is in [`public/manifest.webmanifest`](public/manifest.webmanifest).

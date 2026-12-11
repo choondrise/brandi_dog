@@ -1,6 +1,6 @@
 # Brandi Dog Online Backend
 
-FastAPI wrapper around the existing `brandi_dog` engine. The backend does not modify core game rules; it keeps session state, seats, bots, and HTTP/WebSocket transport in `backend/app`.
+FastAPI service around the `brandi_dog` rules engine. It owns online session state, seats, bot turns, and action validation. The [browser client](../frontend/README.md) submits moves over HTTP and receives session updates over WebSocket.
 
 ## Run
 
@@ -18,16 +18,11 @@ API health check:
 curl http://localhost:8000/api/health
 ```
 
-## Bot Mapping
-
-- `Idiot`: `RandomLegalAgent`
-- `Easy`: `HeuristicAgent`
-- `Medium`: `DeepLearningAgent` using the RL checkpoint under `brandi_dog/agents/reinforcement_learning/checkpoints/agent_0/checkpoint_agent_0_final.pt`
-- `Hard`: `ImperfectInformationMonteCarloAgent`
-- `Very Hard`: `BeliefMonteCarloHeuristicAgent` using the Monte Carlo imitation rollout checkpoint under `data/datasets/monte_carlo_imitation/monte_carlo_model_learning_v2.pt`
-- `Cheater`: `MonteCarloAgent`
+## Sessions and bots
 
 Sessions are in memory. Restarting the backend clears active games.
+
+The [agent guide](../brandi_dog/agents/README.md) lists the lobby bot implementations, their behavior, and checkpoint requirements. If you enable Medium, provide the default checkpoint or set `BRANDI_MEDIUM_WEIGHTS` to a compatible one.
 
 ## Docker Deployment Notes
 
@@ -38,7 +33,7 @@ The `Very Hard` bot defaults to the tracked checkpoint at:
 /app/data/datasets/monte_carlo_imitation/monte_carlo_model_learning_v2.pt
 ```
 
-Use these environment variables in Docker Compose for the current production bot defaults:
+Set these environment variables when configuring the container. This example uses the default search settings and selects CPU inference.
 
 ```bash
 BRANDI_VERY_HARD_TOP_K=4

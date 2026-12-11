@@ -1,8 +1,8 @@
 # Strategic Search RL
 
-This package trains a fast V2 ranking policy using an offline imperfect-information
-search teacher followed by shared-policy PPO. It does not modify the game engine,
-`AdvancedHeuristicAgent`, or any historical thesis agent.
+This package trains a V2 ranking policy using an offline imperfect-information
+search teacher followed by shared-policy PPO. See the [agent guide](../README.md)
+for the lobby bots and the other research agents.
 
 ## Algorithm
 
@@ -26,9 +26,10 @@ search teacher followed by shared-policy PPO. It does not modify the game engine
    fixed strategic potential shaping supplies dense credit, while a small teacher
    cross-entropy term decays from `0.05` to `0.005` over 75% of training.
 
-The deployed `StrategicSearchRLAgent` performs only legal-action generation,
-equivalent-outcome admission, one batched neural pass, and conditional allied-capture
-suppression. It does not run Monte Carlo during a live game.
+At inference, `StrategicSearchRLAgent` generates legal actions, groups equivalent
+outcomes, suppresses allied captures when alternatives exist, and scores the
+remaining actions in one batched model pass. Monte Carlo search is used to
+generate the offline teacher data.
 
 ## Recommended Run
 

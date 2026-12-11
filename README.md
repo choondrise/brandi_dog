@@ -1,6 +1,6 @@
 # Brändi Dog Online
 
-I built a browser adaptation of Brändi Dog, a four-player team strategy game where cards move your pawns and the card you pass to your partner can decide a round. Play with friends or fill empty seats with bots.
+Browser adaptation of Brändi Dog, a four-player team strategy game where cards move pawns and the card passed to a teammate can decide a round. Friends can play together online, with bots filling empty seats.
 
 **[Play Brändi Dog at brandi-dog.app](https://brandi-dog.app)**
 
@@ -20,7 +20,7 @@ See the [move preview screenshot](images/gameplay/move-preview.webp) for a still
 
 ## AI opponents and research
 
-The AI work grew out of my master's thesis. Brändi Dog makes a useful testbed because a bot has to coordinate with a partner, reason about hidden cards, and choose among many legal moves, especially when a 7 can split its steps across several pawns.
+The bot research began as a master's thesis project. Brändi Dog makes a useful testbed because a bot has to coordinate with a partner, reason about hidden cards, and choose among many legal moves, especially when a 7 can split its steps across several pawns.
 
 The lobby offers six bot settings spanning random legal play, hand-written strategy, neural move ranking, and Monte Carlo search. **Hard** samples possible hands and compares how its candidate moves play out over the rest of the round. **Very Hard** also accounts for the card it passed to its partner and uses a learned rollout policy by default. **Cheater** uses the actual dealt hands for its simulations, providing a full-information comparison.
 
